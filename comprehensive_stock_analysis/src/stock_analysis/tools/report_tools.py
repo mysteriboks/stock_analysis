@@ -137,6 +137,7 @@ _HTML_TEMPLATE = """\
      measure: capped at 68ch it sat in a narrow left column beside
      full-width charts and tables. */
   .md-content.narrative { max-width: none; }
+  .narrative p { text-align: justify; hyphens: auto; }
   .md-content p { margin: 12px 0; }
   .md-content ul, .md-content ol { padding-left: 24px; }
   .md-content li { margin: 6px 0; }
@@ -268,9 +269,10 @@ _HTML_TEMPLATE = """\
   <div class="logo">
 
     {% if logo_url %}
-        <img src="{{ logo_url }}" alt=""
-            onerror="this.parentElement.innerHTML=
-              '<span class=&quot;logo-fallback&quot;>{{ symbol[0] }}</span>'">
+        {# The fallback swaps in the symbol's initial if the favicon 404s.
+           Kept on one line: a newline inside the attribute is legal HTML but
+           reads as broken markup to anyone inspecting the source. #}
+        <img src="{{ logo_url }}" alt="" onerror="this.parentElement.innerHTML='<span class=&quot;logo-fallback&quot;>{{ symbol[0] }}</span>'">
     {% else %}<span class="logo-fallback">{{ symbol[0] }}</span>{% endif %}
   </div>
   <div class="title-block">
@@ -1132,6 +1134,55 @@ def _normalize_md_blocks(text: str) -> str:
             out.append("")
         out.append(line)
         prev = line
+    return _split_long_paragraphs("\n".join(out))
+
+
+# A narrative paragraph longer than this reads as a wall of text in the PDF,
+# where justified 9.3pt type gives roughly 15 words per line — 120 words is
+# already ~8 unbroken lines. Agents occasionally emit 150–180-word monoliths
+# (the ACN 2026-08-24 report had one 177 words long). Split at sentence
+# boundaries near the target so each chunk stays a readable size.
+_MAX_PARA_WORDS = 120
+
+
+def _split_long_paragraphs(text: str) -> str:
+    """Break over-long prose paragraphs into chunks at sentence ends.
+
+    Operates on individual lines: agents emit each narrative paragraph as one
+    physical line (sometimes directly under a heading), and a 150–180-word
+    single line renders as an unbroken wall of justified text in the PDF.
+    Only plain prose lines are touched — headings, list items, table rows,
+    blockquotes and fenced code are left alone. Splitting inserts a real
+    paragraph break (blank line), which both the HTML renderer and Typst turn
+    into visually separated blocks.
+    """
+    out: List[str] = []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        words = len(stripped.split())
+        is_plain_prose = (
+            stripped
+            and not _LIST_ITEM_RE.match(line)
+            and not _TABLE_ROW_RE.match(line)
+            and not stripped.startswith(("#", ">", "```", "|"))
+        )
+        if not is_plain_prose or words <= _MAX_PARA_WORDS:
+            out.append(line)
+            continue
+        # Split after sentence-ending punctuation, keeping the punctuation.
+        sentences = re.split(r"(?<=[.!?:;])\s+", stripped)
+        chunk: List[str] = []
+        chunk_words = 0
+        for sentence in sentences:
+            s_words = len(sentence.split())
+            if chunk and chunk_words + s_words > _MAX_PARA_WORDS:
+                out.append(" ".join(chunk))
+                out.append("")  # paragraph break
+                chunk, chunk_words = [], 0
+            chunk.append(sentence)
+            chunk_words += s_words
+        if chunk:
+            out.append(" ".join(chunk))
     return "\n".join(out)
 
 

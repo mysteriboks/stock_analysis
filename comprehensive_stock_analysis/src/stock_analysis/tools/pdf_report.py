@@ -126,9 +126,14 @@ def markdown_to_typst(md: str) -> str:
 
     Headings, emphasis, bullet and numbered lists, pipe tables and paragraphs —
     which is everything the prompts ask for. Anything else degrades to escaped
-    text rather than breaking the compile.
+    text rather than breaking the compile. Long prose paragraphs are split at
+    sentence boundaries first (via report_tools' shared splitter) so the PDF
+    doesn't render 150-word monolith blocks.
     """
-    lines = (md or "").replace("\r\n", "\n").split("\n")
+    from .report_tools import _split_long_paragraphs
+
+    md = _split_long_paragraphs(md or "")
+    lines = md.replace("\r\n", "\n").split("\n")
     out: List[str] = []
     table_buf: List[List[str]] = []
 
@@ -632,7 +637,7 @@ _PREAMBLE = """
 // words to anyone who copies text out of the PDF or extracts it, which is
 // how this document is read as often as it is looked at. Typst comments use
 // "//", not "#" — "#" starts a code expression in markup mode.
-#set par(justify: true, leading: 0.62em, spacing: 0.95em)
+#set par(justify: true, leading: 0.66em, spacing: 1.45em)
 #set text(hyphenate: false)
 #show heading.where(level: 1): it => block(above: 14pt, below: 7pt)[
   #text(13pt, weight: "bold")[#it.body]

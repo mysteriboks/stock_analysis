@@ -10,9 +10,24 @@ class TestAgentSafetyFeatures:
         agent = BaseAgent("fundamental_analyst").get_agent()
         assert agent.max_rpm == 10
         assert agent.max_retry_limit == 1
-        assert agent.max_execution_time == 300
+        # Global default from llm_config.yaml (600) — not the old hardcoded 300.
+        assert agent.max_execution_time == 600
         assert agent.cache is True
         assert agent.inject_date is True
+
+    def test_per_agent_max_execution_time_overrides_global(self):
+        """agents.yaml `max_execution_time:` on one agent beats the global."""
+        from src.stock_analysis.agents.base_agent import BaseAgent
+        from src.stock_analysis.config.loader import config_loader
+
+        original = BaseAgent("fundamental_analyst").config.max_execution_time
+        cfg = config_loader.get_agent_config("fundamental_analyst")
+        cfg.max_execution_time = 900
+        try:
+            agent = BaseAgent("fundamental_analyst").get_agent()
+            assert agent.max_execution_time == 900
+        finally:
+            cfg.max_execution_time = original
 
 
 class TestNarrativeGuardrail:

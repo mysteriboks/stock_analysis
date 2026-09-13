@@ -200,7 +200,11 @@ class TestEarningsWithinDaysRule:
         fired, rules_mod = self._patch(monkeypatch, self._rule(threshold=7), soon)
         rules_mod.evaluate_calendar_rules_for_symbol("AAPL")
         assert len(fired) == 1
-        assert "3 day" in fired[0]
+        # The evaluator computes days_away against the UTC date, so an evening
+        # run (local date ahead of/behind UTC) can legitimately see one day
+        # less. Assert on the window, not the exact count.
+        assert "day(s)" in fired[0]
+        assert "within the 7-day threshold" in fired[0]
 
     def test_does_not_fire_when_earnings_are_far_off(self, monkeypatch):
         from datetime import datetime, timedelta, timezone

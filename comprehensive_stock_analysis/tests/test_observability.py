@@ -95,11 +95,23 @@ def test_openrouter_model_ids_get_the_openrouter_prefix(monkeypatch):
         "max_tokens": 4000,
         "timeout": 120,
         "max_retries": 1,
+        "reasoning_effort": "none",
     }
 
     llm = agent._build_llm()
 
     assert llm["model"] == "openrouter/z-ai/glm-5.3.flash"
+
+
+def test_preflight_flags_missing_openrouter_key(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    problems = preflight_llm_credentials(provider_override="openrouter")
+    assert problems and "OPENROUTER_API_KEY" in problems[0]
+
+
+def test_preflight_ok_when_openrouter_key_present(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    assert preflight_llm_credentials(provider_override="openrouter") == []
 
 
 # ── shared HTTP session ────────────────────────────────────────────────────────

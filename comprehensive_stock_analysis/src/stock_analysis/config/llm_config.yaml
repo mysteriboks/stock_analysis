@@ -75,18 +75,17 @@ agent_categories:
 
 # ── Per-agent overrides ────────────────────────────────────────────────────────
 # Set only the values that differ from the global defaults above.
-# Recognised keys: provider, model, temperature, max_tokens
+# Recognised keys: provider, model, temperature, max_tokens, reasoning_effort
 #
-# Examples:
-#   data_collector:
-#     model: gpt-4o-mini        # cheaper model for data-fetching tasks
+# reasoning_effort is always sent (default "none"): OpenAI reasoning models
+# reject function tools combined with any other effort on /v1/chat/completions.
+# NOTE: reasoning-MANDATORY models (e.g. stealth/ox-alpha) reject "none" with
+# 400 "Reasoning is mandatory for this endpoint" — set minimal|low|medium|high
+# for those. Example — investment_advisor doing deep analysis:
 #
 #   investment_advisor:
-#     temperature: 0.0          # deterministic output for financial advice
-#
-#   technical_analyst:
-#     provider: anthropic
-#     model: claude-haiku-4-5-20251001
+#     model: openai/o3
+#     reasoning_effort: high
 agents:
   investment_advisor:
     model: gpt-6-luna     # or: provider: anthropic / model: claude-sonnet-4-6
@@ -125,3 +124,7 @@ provider_prefixes:
   # Any provider not listed here still works — unlisted providers fall back
   # to the "<provider>/" convention automatically (BaseAgent._build_llm).
   # Add an entry only if a provider's LiteLLM prefix differs from its name.
+  #
+  # OpenRouter note: models are "vendor/model" (e.g. anthropic/claude-sonnet-4-6),
+  # so the final LiteLLM string is "openrouter/<vendor>/<model>". Authenticate
+  # via the OPENROUTER_API_KEY env var.

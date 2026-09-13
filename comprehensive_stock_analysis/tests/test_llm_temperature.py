@@ -115,3 +115,134 @@ class TestTemperatureResolution:
         assert wrapped.call(messages="hi") == "ok"
         assert len(calls) == 2
         assert llm.temperature is None
+
+
+class TestProviderModelPrefixing:
+    """_build_llm must prefix the model with the provider's LiteLLM prefix
+    unless it already carries it. A bare '/'-in-model check misfires for
+    providers whose model strings legitimately contain slashes without the
+    routing prefix — OpenRouter's mandatory 'vendor/model' scheme above all."""
+
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch):
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    def _build(self, provider, model, monkeypatch):
+        """Return the built LLM instance. Note: crewai's native provider
+        classes normalise .model (stripping the routing prefix) and carry
+        routing in .provider/.base_url instead — so assertions target those."""
+        from src.stock_analysis.agents.base_agent import BaseAgent
+
+        agent = BaseAgent("technical_analyst", llm_provider=provider, model=model)
+        return agent._build_llm()
+
+    def test_openrouter_vendor_model_gets_prefixed(self, monkeypatch):
+        """openrouter + 'vendor/model' must route via OpenRouter, not direct
+        to the vendor (the old '/'-check bug sent 'anthropic/…' verbatim,
+        which crewai resolves to a native Anthropic client)."""
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+        llm = self._build("openrouter", "anthropic/claude-sonnet-4-6", monkeypatch)
+        assert llm.provider == "openrouter"
+        assert "openrouter.ai" in str(llm.base_url)
+        assert llm.model == "anthropic/claude-sonnet-4-6"
+
+    def test_pre_prefixed_model_not_double_prefixed(self, monkeypatch):
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+        llm = self._build(
+            "openrouter", "openrouter/anthropic/claude-sonnet-4-6", monkeypatch
+        )
+        assert llm.provider == "openrouter"
+        assert "openrouter.ai" in str(llm.base_url)
+
+    def test_openai_plain_model_unchanged(self, monkeypatch):
+        monkeypatch.setattr(
+            "src.stock_analysis.config.settings.settings.openai_api_key", "sk-test"
+        )
+        llm = self._build("openai", "gpt-5.6-luna", monkeypatch)
+        assert llm.model == "gpt-5.6-luna"
+        assert getattr(llm, "provider", "openai") != "openrouter"
+
+    def test_openrouter_missing_key_raises(self, monkeypatch):
+        from src.stock_analysis.agents.base_agent import BaseAgent
+
+        agent = BaseAgent(
+            "technical_analyst",
+            llm_provider="openrouter",
+            model="anthropic/claude-sonnet-4-6",
+        )
+        with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
+            agent._build_llm()
+
+
+class TestReasoningEffort:
+    """reasoning_effort is always sent explicitly (default 'none') so OpenAI
+    reasoning models never combine function tools with a non-none effort on
+    /v1/chat/completions — the 400 that cost a doomed request per agent."""
+
+    def test_default_is_none(self):
+        """No layer sets reasoning_effort → resolved value is 'none'.
+
+        Hermetic: patches the loader's parsed global so a developer's
+        llm_config.yaml (which may set medium/high) can't skew the pin."""
+        from src.stock_analysis.agents.base_agent import BaseAgent
+        from src.stock_analysis.config.loader import config_loader
+
+        cfg = config_loader.load_llm_config()
+        original = cfg.global_defaults.reasoning_effort
+        cfg.global_defaults.reasoning_effort = "none"
+        try:
+            agent = BaseAgent("technical_analyst")
+            assert agent.get_resolved_llm_config()["reasoning_effort"] == "none"
+        finally:
+            cfg.global_defaults.reasoning_effort = original
+
+    def test_built_llm_carries_none_by_default(self, _no_temperature_env):
+        monkeypatch = pytest.MonkeyPatch()
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-dummy")
+        try:
+            from src.stock_analysis.agents.base_agent import BaseAgent
+            from src.stock_analysis.config.loader import config_loader
+
+            cfg = config_loader.load_llm_config()
+            original = cfg.global_defaults.reasoning_effort
+            cfg.global_defaults.reasoning_effort = "none"
+            try:
+                agent = BaseAgent("technical_analyst")
+                llm = agent._build_llm()
+                assert llm.additional_params["reasoning_effort"] == "none"
+            finally:
+                cfg.global_defaults.reasoning_effort = original
+        finally:
+            monkeypatch.undo()
+
+    def test_yaml_per_agent_override_reaches_llm(self, monkeypatch):
+        """investment_advisor with reasoning_effort: high in llm_config.yaml →
+        built LLM carries it via additional_params."""
+        # Hermetic: neutralise any developer .env so layer 2 (env) doesn't
+        # override the YAML global provider/model under test.
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-dummy")
+        monkeypatch.setattr(
+            "src.stock_analysis.config.settings.settings.llm_provider", ""
+        )
+        monkeypatch.setattr(
+            "src.stock_analysis.config.settings.settings.llm_model", ""
+        )
+
+        from src.stock_analysis.config.loader import config_loader
+
+        cfg = config_loader.load_llm_config()
+        original = dict(cfg.agents.get("investment_advisor") or {})
+        cfg.agents["investment_advisor"] = {
+            **original,
+            "reasoning_effort": "high",
+        }
+
+        try:
+            from src.stock_analysis.agents.base_agent import BaseAgent
+
+            agent = BaseAgent("investment_advisor")
+            assert agent.get_resolved_llm_config()["reasoning_effort"] == "high"
+            llm = agent._build_llm()
+            assert llm.additional_params["reasoning_effort"] == "high"
+        finally:
+            cfg.agents["investment_advisor"] = original

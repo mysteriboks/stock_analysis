@@ -19,8 +19,10 @@ class AgentConfig(BaseModel):
     allow_delegation: bool = False
     max_iter: int = 3
     # Hard cap per task execution — prevents a hung LLM call from stalling
-    # the whole pipeline (CrewAI Agent.max_execution_time)
-    max_execution_time: int = 300
+    # the whole pipeline (CrewAI Agent.max_execution_time). None = inherit the
+    # global default from llm_config.yaml (resolved in BaseAgent._create_agent);
+    # an explicit per-agent value in agents.yaml always wins.
+    max_execution_time: Optional[int] = None
     # Requests-per-minute throttle — second brake on runaway loops and a
     # politeness cap toward the provider (CrewAI Agent.max_rpm)
     max_rpm: int = 10
@@ -52,9 +54,17 @@ class LLMGlobalConfig(BaseModel):
     max_tokens: int = 4000
     timeout: int = 120
     max_retries: int = 3
-    # OpenAI only; e.g. "none" for models that reject function tools combined
-    # with their default reasoning effort on /v1/chat/completions.
-    reasoning_effort: Optional[str] = None
+    # Reasoning effort sent with every request. Defaults to "none" (explicitly
+    # off) rather than omitted: OpenAI reasoning models reject function tools
+    # combined with any other effort on /v1/chat/completions, so an explicit
+    # "none" avoids the doomed-request-then-reactive-fallback round trip that
+    # otherwise costs one failed call per agent. Override per agent or globally
+    # with minimal|low|medium|high for models that support it.
+    reasoning_effort: str = "none"
+    # Global default for CrewAI Agent.max_execution_time (seconds). Deep-reasoning
+    # models legitimately need more than the old hardcoded 300s; per-agent
+    # overrides in agents.yaml still win over this.
+    max_execution_time: int = 300
 
 
 # Canonical agent → category mapping. Mirrored in llm_config.yaml's

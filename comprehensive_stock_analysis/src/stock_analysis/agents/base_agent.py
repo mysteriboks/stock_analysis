@@ -247,7 +247,6 @@ class BaseAgent:
             "max_retries": g.max_retries,
             "reasoning_effort": g.reasoning_effort,
         }
-
         # 2. Apply settings (env vars) — only when non-empty
         if settings.llm_provider:
             resolved["provider"] = settings.llm_provider
@@ -355,11 +354,25 @@ class BaseAgent:
                 "ANTHROPIC_API_KEY is not set. "
                 "Set it in .env or as an environment variable."
             )
+        # Single-key providers (incl. openrouter) are validated by preflight via
+        # _PROVIDER_API_KEY_ENV; fail fast here too so a per-agent override that
+        # selects such a provider can't slip past a CLI-level preflight.
+        key_env = _PROVIDER_API_KEY_ENV.get(provider)
+        if key_env and not os.environ.get(key_env):
+            raise ValueError(
+                f"{key_env} is not set. "
+                "Set it in .env or as an environment variable."
+            )
 
         # Build the LiteLLM model string: "<prefix><model>". A slash inside
         # an OpenRouter model ID is not itself a LiteLLM provider prefix.
         llm_cfg = config_loader.load_llm_config()
         prefix = llm_cfg.provider_prefixes.get(provider, f"{provider}/")
+        # Only skip the prefix when the model already carries it. A bare "/"
+        # check would misfire for providers whose model strings legitimately
+        # contain slashes without the routing prefix — e.g. OpenRouter's
+        # mandatory "vendor/model" scheme, which must become
+        # "openrouter/vendor/model".
         if model.lower().startswith(prefix.lower()):
             litellm_model = model
         else:
@@ -373,28 +386,22 @@ class BaseAgent:
             else {"max_tokens": self._resolved["max_tokens"]}
         )
 
-        # Sent via additional_params (see _with_llm_param_fallbacks for why the
-        # reasoning_effort field itself is unreliable). OpenAI-only: other
-        # providers may reject the unknown key.
-        extra_kwargs: dict = (
-            {
-                "additional_params": {
-                    "reasoning_effort": self._resolved["reasoning_effort"]
-                }
-            }
-            if provider == "openai" and self._resolved.get("reasoning_effort")
-            else {}
-        )
+        # Reasoning effort: always sent explicitly (default "none") so OpenAI
+        # reasoning models never combine function tools with a non-none effort
+        # on /v1/chat/completions — the 400 that cost a doomed request per
+        # agent before the reactive fallback corrected it. additional_params is
+        # the crewai.LLM escape hatch that reaches LiteLLM's request body.
+        extra_params: dict = {"reasoning_effort": self._resolved["reasoning_effort"]}
 
         return _with_budget(
             _with_llm_param_fallbacks(
                 LLM(
                     model=litellm_model,
-                    **extra_kwargs,
                     temperature=self._resolved["temperature"],
                     **token_kwargs,
                     timeout=self._resolved["timeout"],
                     max_retries=self._resolved["max_retries"],
+                    additional_params=extra_params,
                     api_key=(
                         settings.openai_api_key
                         if provider == "openai"
@@ -425,8 +432,15 @@ class BaseAgent:
             tools=self._tools or [],
             llm=self._llm,
             max_iter=self.config.max_iter,
-            # Hard timeout so a hung LLM/tool call can never stall a run forever
-            max_execution_time=self.config.max_execution_time,
+            # Hard timeout so a hung LLM/tool call can never stall a run forever.
+            # Resolution: agents.yaml per-agent value > llm_config.yaml global
+            # default (300s). Deep-reasoning models legitimately need more than
+            # 300s, hence the global knob.
+            max_execution_time=(
+                self.config.max_execution_time
+                if self.config.max_execution_time is not None
+                else config_loader.load_llm_config().global_defaults.max_execution_time
+            ),
             # RPM throttle: a runaway loop is slowed to a crawl long before
             # the timeout or call budget end it
             max_rpm=self.config.max_rpm,

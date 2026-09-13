@@ -276,6 +276,24 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
     def _make_agent(self, cls: type) -> Any:
         return cls(self._llm_provider, self._model).get_agent()
 
+    def _advisor_on_specialized_model(self, agent: Any) -> bool:
+        """True when the advisor's resolved model differs from the global one.
+
+        Used to decide whether a failed recommendation crew is worth retrying
+        on the global model — pointless if it already ran on the global model.
+        """
+        try:
+            advisor_cfg = config_loader.load_llm_config().agents.get(
+                "investment_advisor"
+            ) or {}
+            specialized_model = advisor_cfg.get("model")
+            if not specialized_model:
+                return False
+            global_model = config_loader.load_llm_config().global_defaults.model
+            return str(specialized_model).lower() != str(global_model).lower()
+        except Exception:
+            return False
+
     def _inputs(self) -> dict:
         base = {"symbol": self.state.symbol, "asset_type": self.state.asset_type}
         raw = self.state.data.get("raw", "")
@@ -1740,6 +1758,13 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
                     setattr(self.state, key, {"result": text})
                     _write_report_file(sym, self._stage_filename(key), text)
                     print(f"  ✓ {key.replace('_', ' ').title()} analysis", flush=True)
+                    if self._looks_truncated(text):
+                        msg = (
+                            f"{key}: output appears truncated after retry — "
+                            "analysis may be incomplete"
+                        )
+                        _logger.warning("%s", msg)
+                        self.state.degradations.append(msg)
                 except Exception as exc:
                     _logger.error("Stage '%s' failed: %s", key, exc)
                     self.state.errors.append(f"{key}: {exc}")
@@ -1922,6 +1947,9 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         )
 
         agent = self._make_agent(InvestmentAdvisorAgent)
+        # A hard failure on a specialized (per-agent) model is worth one retry
+        # on the global model; on the global model itself it isn't.
+        specialized = self._advisor_on_specialized_model(agent)
         rec = self._prompts["recommendation"]
         t = Task(
             name="Investment Recommendation",
@@ -1939,18 +1967,58 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             result = _run_crew([agent], [t], inputs, category="synthesis")
             rec_text = _result_str(result)
         except Exception as exc:
+            if not specialized:
+                _logger.warning(
+                    "Recommendation crew failed for %s: %s; "
+                    "report will fall back to N/A rating",
+                    self.state.symbol,
+                    exc,
+                )
+                self.state.degradations.append(
+                    f"recommendation: {exc}"
+                    " (no investment_recommendation.json — the report and history "
+                    "tile lose their rating, target price and confidence)"
+                )
+                return
+            # The advisor's specialized model failed after CrewAI's own retries.
+            # Rebuild the same task on the global model and try once more before
+            # degrading — a weak-but-present rating beats no rating.
             _logger.warning(
-                "Recommendation crew failed for %s: %s; "
-                "report will fall back to N/A rating",
+                "Recommendation crew failed for %s on the specialized model: %s; "
+                "retrying once on the global model",
                 self.state.symbol,
                 exc,
             )
-            self.state.degradations.append(
-                f"recommendation: {exc}"
-                " (no investment_recommendation.json — the report and history "
-                "tile lose their rating, target price and confidence)"
+            print(
+                f"  ⏳ {self.state.symbol}: specialized model failed — "
+                "retrying recommendation on the global model…",
+                flush=True,
             )
-            return
+            try:
+                global_cfg = config_loader.load_llm_config().global_defaults
+                fallback_agent = InvestmentAdvisorAgent(
+                    global_cfg.provider, global_cfg.model
+                ).get_agent()
+                t.agent = fallback_agent
+                result = _run_crew([fallback_agent], [t], inputs)
+                rec_text = _result_str(result)
+                self.state.degradations.append(
+                    f"recommendation: specialized model failed ({exc}); "
+                    "produced by the global fallback model instead"
+                )
+            except Exception as exc2:
+                _logger.warning(
+                    "Recommendation crew failed for %s even on the global "
+                    "fallback model: %s; report will fall back to N/A rating",
+                    self.state.symbol,
+                    exc2,
+                )
+                self.state.degradations.append(
+                    f"recommendation: {exc2}"
+                    " (no investment_recommendation.json — the report and history "
+                    "tile lose their rating, target price and confidence)"
+                )
+                return
 
         self.state.recommendation = {"result": rec_text}
         # _result_str returns clean JSON when output_pydantic parsed successfully
@@ -2018,7 +2086,6 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
                 f"report narrative: {exc} (HTML falls back to the executive summary)"
             )
             narrative = ""
-
         if narrative.count("## ") >= 3:
             self.state.report = narrative
             _write_report_file(sym, f"{sym}_comprehensive_report.md", narrative)
