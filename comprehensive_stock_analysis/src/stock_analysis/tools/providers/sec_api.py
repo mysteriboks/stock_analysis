@@ -65,6 +65,10 @@ _SECTION_CHAR_CAP = 8000
 
 # Spacing between item requests on one filing; three in a row draw a 429.
 _EXTRACTOR_PAUSE_S = 1.5
+# One 429 retry with this wait clears the transient throttle the service
+# applies to back-to-back calls (the run report itself advises "retrying may
+# succeed"). A single retry keeps worst-case added latency bounded.
+_RATE_LIMIT_RETRY_WAIT_S = 6.0
 
 
 class SecApiProvider(base.ProviderBase):
@@ -74,8 +78,34 @@ class SecApiProvider(base.ProviderBase):
         self._api_key = api_key
 
     # ── low-level ────────────────────────────────────────────────────────────
+    def _send(self, method: str, url: str, **kwargs: Any):
+        """POST/GET with one retry on a 429 rate-limit response.
+
+        sec-api.io throttles bursts (three extractor items in a row, or calls
+        close after a previous run). The throttle is transient — waiting a few
+        seconds and resending once recovers the data instead of recording a
+        gap that costs the analysis stages their richest source.
+        """
+        resp = (
+            _http.post(url, **kwargs) if method == "post" else _http.get(url, **kwargs)
+        )
+        if resp.status_code == 429:
+            _logger.warning(
+                "sec-api rate-limited (429) on %s — waiting %ss and retrying once",
+                url.rsplit("/", 1)[-1] or "query",
+                _RATE_LIMIT_RETRY_WAIT_S,
+            )
+            time.sleep(_RATE_LIMIT_RETRY_WAIT_S)
+            resp = (
+                _http.post(url, **kwargs)
+                if method == "post"
+                else _http.get(url, **kwargs)
+            )
+        return resp
+
     def _query(self, lucene: str, size: int = 1) -> List[Dict[str, Any]]:
-        resp = _http.post(
+        resp = self._send(
+            "post",
             _QUERY_URL,
             params={"token": self._api_key},
             json={
@@ -92,7 +122,8 @@ class SecApiProvider(base.ProviderBase):
     # ── capabilities ─────────────────────────────────────────────────────────
     def get_insider_trades(self, symbol: str) -> Dict[str, Any]:
         try:
-            resp = _http.post(
+            resp = self._send(
+                "post",
                 _INSIDER_URL,
                 params={"token": self._api_key},
                 json={
@@ -201,7 +232,8 @@ class SecApiProvider(base.ProviderBase):
                 if n:
                     time.sleep(_EXTRACTOR_PAUSE_S)
                 try:
-                    resp = _http.get(
+                    resp = self._send(
+                        "get",
                         _EXTRACTOR_URL,
                         params={
                             "url": url,

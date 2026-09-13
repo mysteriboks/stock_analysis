@@ -472,7 +472,14 @@ class ReportModel:
             tiles.append(("P/E (TTM)", f"{pe:,.1f}x"))
         horizon = str(self.rec.get("time_horizon") or "").strip()
         if horizon:
-            tiles.append(("Horizon", horizon))
+            # Tiles are stat chips, not prose. The LLM sometimes writes a full
+            # rationale into time_horizon ("Three years; reassess after
+            # evidence that margin..."), which as a tile is a paragraph
+            # squeezed into a one-line box beside "$20.1B". Keep the duration;
+            # the qualification already prints with the rating on the cover
+            # and in the appendix's horizon note.
+            duration = re.split(r"[;—–(]", horizon, maxsplit=1)[0].strip().rstrip(".")
+            tiles.append(("Horizon", duration or horizon))
         risk = str(self.rec.get("risk_level") or "").strip()
         if risk:
             tiles.append(("Risk", risk))

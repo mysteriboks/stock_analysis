@@ -119,18 +119,25 @@ class StockAnalysisApp:
                 symbol, analysis_depth=self.depth, **kwargs
             )
             if result["status"] == "completed":
+                degradations = result.get("degradations") or []
+                # Unambiguous end-of-run banner: "completed" alone reads as
+                # "everything worked", and the degraded detail used to be
+                # buried in log WARNINGs the console never surfaced.
+                if degradations:
+                    print(f"\n⚠  {symbol} analysis finished WITH GAPS:")
+                    for degradation in degradations:
+                        print(f"     • {degradation}")
+                else:
+                    print(f"\n✓  {symbol} analysis completed successfully.")
                 _print_token_usage(
                     symbol,
                     result.get("token_usage") or {},
                     result.get("llm_calls") or 0,
                 )
                 _print_tool_usage(symbol, result.get("tool_usage") or {})
-                # A run can complete having silently worked around a failed
-                # stage. Print that: the CLI has no history tile to show it on,
-                # and "completed" alone reads as "everything worked".
-                for degradation in result.get("degradations") or []:
-                    print(f"  Degraded: {degradation}")
-                report_path = result.get("report_path")
+                report_path = (
+                    result.get("report") or result.get("report_path")
+                )  # flow returns it under "report"; accept legacy key too
                 if not report_path:
                     report_dir = (
                         Path(settings.report_output_dir) / symbol.upper() / "html"
@@ -242,8 +249,8 @@ Examples:
         "--llm-provider",
         default=None,
         help=(
-            "LLM provider override (e.g. openai, anthropic, ollama, groq, mistral). "
-            "Defaults to llm_config.yaml / LLM_PROVIDER env var."
+            "LLM provider override (e.g. openai, anthropic, openrouter, ollama, "
+            "groq, mistral). Defaults to llm_config.yaml / LLM_PROVIDER env var."
         ),
     )
     parser.add_argument(
@@ -251,6 +258,8 @@ Examples:
         default=None,
         help=(
             "Model name override (e.g. gpt-4o, claude-sonnet-4-6, llama3). "
+            "For openrouter use the full vendor/model string "
+            "(e.g. anthropic/claude-sonnet-4-6). "
             "Defaults to llm_config.yaml / LLM_MODEL env var."
         ),
     )
