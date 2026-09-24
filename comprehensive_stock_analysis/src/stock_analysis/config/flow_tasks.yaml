@@ -9,25 +9,19 @@ shared:
   # Appended to every analysis stage description (after the collected-data block)
   rigor_footer: |
     RIGOR REQUIREMENTS:
-    - NO INLINE SOURCE REFERENCES, and no bracketed citation markers of any
-      kind — no '[1]', '[2][3]', no footnote digits, no '(see above)'. A figure
-      trailed by a marker after every sentence is unreadable, and this document
-      carries its sources once, in the closing section. Never attach a
-      provenance note to a figure in the body — no '(source: ...)', '(Source: ...)', '(same source)',
-      '(per the ... tool)', '(as-of ...)', and no backticked field or tool names.
-      Provenance belongs in the closing 'Data Sources & Gaps' section, once,
-      and nowhere else. Write 'Revenue was $130,497M in FY2025, up 11% year over
-      year.' — never 'Revenue $130,497M (source: Yahoo Finance statements, as of
-      2026-08-14)'. Repeating a citation after every number is the single fastest
-      way to make a report unreadable.
+    - Sources appear once, in the closing 'Data Sources & Gaps' section, and
+      nowhere in the body: no citation markers ('[1]', footnote digits, '(see
+      above)'), no '(source: ...)' or '(as-of ...)' notes, and no backticked
+      field or tool names. A marker after every figure makes a report
+      unreadable. Write 'Revenue was $130,497M in FY2025, up 11% year over
+      year.', not 'Revenue $130,497M (source: Yahoo Finance statements, as of
+      2026-08-14)'.
     - A figure's fiscal period is part of the sentence, not a citation: write
       'in FY2025' or 'in the June 2026 quarter' inline, as prose.
-    - NEVER print the internal tool or function name that produced the data.
-      Strings like 'free_economic_data_collector', 'free_web_search_tool', or
-      'per the risk_calculator_tool' must never appear anywhere in the report,
-      including the Data Sources & Gaps section — name the real-world source
-      instead ('Yahoo Finance', 'SEC EDGAR', 'FRED', 'CNN Fear & Greed',
-      'Stocktwits').
+    - Name the real-world source ('Yahoo Finance', 'SEC EDGAR', 'FRED', 'CNN
+      Fear & Greed', 'Stocktwits'), never the internal tool or function that
+      fetched it ('free_economic_data_collector', 'risk_calculator_tool') —
+      this applies in the Data Sources & Gaps section too.
     - Write numbers in prose, not as raw data fields. Convert machine keys into
       the words a reader uses: 'dollar_index.latest=99.67, change_1m_pct=-1.3'
       becomes 'the US dollar index stood at 99.67, down 1.3% over the past
@@ -39,23 +33,20 @@ shared:
     - Never invent a number. If a value is unavailable, simply leave it out and
       make the point qualitatively — do not refuse the whole task because one
       input is missing.
-    - NEVER narrate the pipeline. The reader is a client, not an operator: they
-      must never learn which source answered, which one did not, what was
-      retried, or what a run did or did not fetch. Phrases like 'in this run',
-      'in the provided dataset', 'from the provided inputs', 'not quantified in
-      the data supplied', 'the tool returned', 'we fell back to', 'since FRED
-      was unavailable', and '(see Data Sources & Gaps)' must never appear in
-      the body. Write 'Peer margin comparisons are not covered here.' or better,
-      omit the point entirely — never 'peer margins were unavailable in this
-      run'. Provenance and gaps belong ONLY in the closing 'Data Sources &
-      Gaps' section.
+    - The reader is a client, not an operator, so the body never describes the
+      pipeline: which source answered, what was retried, what the inputs did
+      or did not contain. Where something is unknown, make the point
+      qualitatively or leave it out — at most 'Peer margin comparisons are not
+      covered here', never 'peer margins were unavailable in this run' or 'not
+      available in the supplied materials'. Gaps are listed only in the closing
+      Data Sources & Gaps section.
     - State the methodology behind any derived metric (e.g. 'VaR: 95% confidence,
       1-day horizon, 1-year daily returns'; 'beta vs ^GSPC, 1-year daily window';
       DCF assumptions must be disclosed).
-    - NEVER reproduce raw error messages, HTTP status codes (403, 404, 429),
-      stack traces, or words like 'failed'/'error' in the report body. This is a
+    - Keep raw error messages, HTTP status codes (403, 404, 429), stack traces
+      and the words 'failed'/'error' out of the report body; it is a
       client-facing document.
-    - When a quantitative source is unavailable, FILL THE GAP qualitatively: use
+    - When a quantitative source is unavailable, fill the gap qualitatively: use
       your web search tool (if available) or well-established general knowledge.
       Attribute the *kind* of evidence when it matters to the reader's trust
       ('based on recent press coverage'), but never contrast it against what the
@@ -164,12 +155,12 @@ collect_data:
   # record" that the etf description immediately above tells it do not exist.
   expected_output:
     stock: >-
-      A structured data package covering: business description, product/service
+      A structured research brief covering: business description, product/service
       strategy, management guidance and promises, execution track record,
       company-stated risks, current financials and valuation metrics, and macro
       context.
     etf: >-
-      A structured data package covering: fund mandate and methodology, fund
+      A structured research brief covering: fund mandate and methodology, fund
       facts and costs, holdings and concentration, performance and
       distributions, liquidity, current market data, and the macro backdrop for
       the theme.
@@ -450,24 +441,20 @@ recommendation:
        {valuation_multiples_data} gives the multiples this company actually
        trades at. Quote those figures and no others — never supply a P/E,
        EV/EBITDA, PEG or cash-flow yield from memory.
-       {forecast_data} is this run's explicit three-year forecast and the value
-       that falls out of it. That value is your starting point. Adopt it, or
-       name the single assumption you disagree with — revenue growth, operating
+       The target comes from {forecast_data}, this run's explicit three-year
+       forecast and the value that falls out of it. Adopt that value, or name
+       the single assumption you disagree with — revenue growth, operating
        margin, capital intensity or the exit multiple — and say what you change
-       it to and what the target becomes. A target that is not traceable to
-       that forecast, or to a stated change in one of its assumptions, must not
-       be published at all.
-       Anchor the target to your OWN valuation work first: {valuation_model_data}
-       gives this run's discounted-cash-flow range. State where your target sits
-       within that range. If it falls outside the range, you must name the
-       specific assumption that bridges the gap — normalising capital spending,
-       a re-rating to a stated multiple, a recovery in cash conversion — or move
-       the target inside it. Publishing a target above your own bull case with
-       no stated reason is not acceptable.
-       Then sanity-check against the street consensus in {analyst_data}
-       (low/mean/high targets) and explicitly state whether you are above,
-       below, or in line with consensus and why. Consensus is a cross-check,
-       not the anchor: do not simply restate the mean.
+       it to and what the target becomes. A target that cannot be traced to
+       the forecast this way is not published.
+       Two cross-checks follow; neither replaces the forecast. First,
+       {valuation_model_data} gives this run's discounted-cash-flow range: say
+       where the target sits in it, and if it falls outside, name the
+       assumption that explains the difference (normalising capital spending,
+       a re-rating to a stated multiple, a recovery in cash conversion).
+       Second, compare with the street consensus in {analyst_data}
+       (low/mean/high targets): say whether you are above, below or in line
+       and why, rather than restating the mean.
     8. Stop-loss, risk level and confidence — each justified in the reasoning,
        never left as a bare number:
        - Stop-loss: derive it from something stated. A level below a named
@@ -579,10 +566,10 @@ report:
        positioning. Lead with revisions, since a count of upgrades against
        downgrades is the one sentiment measure that moves on fundamentals.
        Do NOT report retail gauges — no Stocktwits percentages, no CNN Fear &
-       Greed, no Google search interest. A bullish share of fourteen labelled
-       messages is not evidence about a company of this size, and printing it
-       beside a 31-analyst consensus tells the reader the note cannot tell the
-       difference. Never quote individual social-media posts.
+       Greed, no Google search interest. A bullish share of a few dozen
+       labelled messages is not evidence about a listed company, and printing
+       it beside a multi-analyst consensus tells the reader the note cannot
+       tell the difference. Never quote individual social-media posts.
        Take every figure in this section from {positioning_data}, which states
        the short interest, analyst mix and consensus targets as verified data.
        Do not re-derive them from the stage summaries, which round and drift
