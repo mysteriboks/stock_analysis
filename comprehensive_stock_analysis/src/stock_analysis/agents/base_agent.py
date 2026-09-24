@@ -245,6 +245,7 @@ class BaseAgent:
             "max_tokens": g.max_tokens,
             "timeout": g.timeout,
             "max_retries": g.max_retries,
+            "reasoning_effort": g.reasoning_effort,
         }
 
         # 2. Apply settings (env vars) — only when non-empty
@@ -273,6 +274,7 @@ class BaseAgent:
                 "max_tokens",
                 "timeout",
                 "max_retries",
+                "reasoning_effort",
             ):
                 if cat_yaml.get(key) is not None:
                     resolved[key] = cat_yaml[key]
@@ -286,6 +288,7 @@ class BaseAgent:
             "max_tokens",
             "timeout",
             "max_retries",
+            "reasoning_effort",
         ):
             if agent_yaml.get(key) is not None:
                 resolved[key] = agent_yaml[key]
@@ -299,6 +302,7 @@ class BaseAgent:
             "max_tokens",
             "timeout",
             "max_retries",
+            "reasoning_effort",
         ):
             if agent_block.get(key) is not None:
                 resolved[key] = agent_block[key]
@@ -312,7 +316,7 @@ class BaseAgent:
         return resolved
 
     # OpenAI models that require max_completion_tokens instead of max_tokens
-    _COMPLETION_TOKENS_PREFIXES = ("o1", "o3", "o4-", "gpt-5")
+    _COMPLETION_TOKENS_PREFIXES = ("o1", "o3", "o4-", "gpt-5", "gpt-6")
 
     def _uses_completion_tokens(self, model: str) -> bool:
         """Return True for OpenAI models that only accept max_completion_tokens."""
@@ -369,10 +373,24 @@ class BaseAgent:
             else {"max_tokens": self._resolved["max_tokens"]}
         )
 
+        # Sent via additional_params (see _with_llm_param_fallbacks for why the
+        # reasoning_effort field itself is unreliable). OpenAI-only: other
+        # providers may reject the unknown key.
+        extra_kwargs: dict = (
+            {
+                "additional_params": {
+                    "reasoning_effort": self._resolved["reasoning_effort"]
+                }
+            }
+            if provider == "openai" and self._resolved.get("reasoning_effort")
+            else {}
+        )
+
         return _with_budget(
             _with_llm_param_fallbacks(
                 LLM(
                     model=litellm_model,
+                    **extra_kwargs,
                     temperature=self._resolved["temperature"],
                     **token_kwargs,
                     timeout=self._resolved["timeout"],

@@ -511,8 +511,8 @@ class TestInputsSurfacesPremiumDataBlobs:
     def test_missing_premium_data_falls_back_to_not_available(self):
         flow = self._make_flow()
         inputs = flow._inputs()
-        assert "Not available" in inputs["statements_10y_data"]
-        assert "Not available" in inputs["transcript_data"]
+        assert "(none supplied)" in inputs["statements_10y_data"]
+        assert "(none supplied)" in inputs["transcript_data"]
 
     def test_present_premium_data_is_serialized(self):
         flow = self._make_flow()

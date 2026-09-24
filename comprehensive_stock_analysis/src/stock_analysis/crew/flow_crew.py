@@ -307,7 +307,9 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         def _blob(key: str, cap: int = 5000) -> str:
             v = structured.get(key)
             if not v:
-                return "Not available — note this in your Data Sources & Gaps section."
+                # Reads as data, not an instruction: it lands mid-sentence in
+                # the stage prompts, including stages with no Gaps section.
+                return "(none supplied)"
             s = json.dumps(v, separators=(",", ":"), default=str)
             return s[:cap]
 

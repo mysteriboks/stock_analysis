@@ -13,8 +13,18 @@ class BacktestTool(BaseTool):
 
     name: str = "Backtest Tool"
     description: str = (
-        "Backtests a trading strategy (sma_crossover or rsi_reversion) against "
-        "historical data and returns annualised performance metrics."
+        "Backtests one long-only trading strategy on a symbol's daily closes, "
+        "fetching the price history itself. strategy is 'sma_crossover' (long "
+        "while the fast_window SMA, default 20, is above the slow_window SMA, "
+        "default 50) or 'rsi_reversion' (buys when RSI falls below "
+        "rsi_oversold, default 30, sells when it rises above rsi_overbought, "
+        "default 70; rsi_window default 14). period is a Yahoo period such as "
+        "'1y' or '2y' (default). Returns total_return_pct, "
+        "buy_and_hold_return_pct, outperforms_buy_and_hold, annualised_sharpe, "
+        "max_drawdown_pct, total_trades and win_rate_pct. Call it once per "
+        "strategy to compare them. An unknown strategy or missing price "
+        "history returns an 'error' key. It measures past performance only "
+        "and makes no forecast."
     )
 
     def _run(

@@ -52,6 +52,9 @@ class LLMGlobalConfig(BaseModel):
     max_tokens: int = 4000
     timeout: int = 120
     max_retries: int = 3
+    # OpenAI only; e.g. "none" for models that reject function tools combined
+    # with their default reasoning effort on /v1/chat/completions.
+    reasoning_effort: Optional[str] = None
 
 
 # Canonical agent → category mapping. Mirrored in llm_config.yaml's
