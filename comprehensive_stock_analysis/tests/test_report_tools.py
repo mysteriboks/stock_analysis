@@ -205,6 +205,11 @@ class TestRenderHtmlReport:
         assert "Rating definitions" in html
         assert "Basis and disclosures" in html
         assert "not investment advice" in html
+        # The appendix's valuation-method table is real markup, not escaped tags.
+        assert "Valuation method" in html
+        assert "&lt;table" not in html
+        # States the method without repeating the body's scenario grid.
+        assert html.count('id="valuation-scenarios"') == 1
 
     def test_gaps_go_to_the_run_report_not_the_client_report(self, report_dir):
         """Provenance and coverage notes are operator material.
@@ -351,6 +356,17 @@ class TestRenderHtmlReport:
         assert "Technology" in html
 
 
+def test_sensitivity_grid_marks_only_the_centre_cell_as_base():
+    grid = {
+        "discount_rates": [8.0, 9.0, 10.0],
+        "growth_rates": [4.0, 6.0, 8.0],
+        "values": [[150.0] * 3, [140.0] * 3, [130.0] * 3],
+        "base": {"discount_pct": 9.0, "growth_pct": 6.0},
+    }
+    html = report_tools._sensitivity_table_html(grid, current_price=100.0)
+    assert html.count("<strong>(base)</strong>") == 1
+
+
 class TestMarkdownBlockNormalisation:
     """A list attached directly under its lead-in line must render as a list.
 
@@ -406,6 +422,11 @@ class TestInlineSourceStripping:
     renderer strips it. Provenance survives in the closing Data Sources & Gaps
     section, which is where it belongs.
     """
+
+    def test_sentence_opening_connective_is_kept(self):
+        """The dangling-connective sweep only tidies what a removal stranded."""
+        text = "MACD was above its signal line. However, the stock was near its high."
+        assert report_tools._strip_inline_sources(text) == text
 
     def test_source_parenthetical_removed(self):
         out = report_tools._strip_inline_sources(

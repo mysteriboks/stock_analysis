@@ -12,7 +12,7 @@ from crewai.tools import BaseTool
 
 from ..config.settings import settings
 from ..symbols import normalize_symbol
-from .report_model import ReportModel
+from .report_model import ReportModel, scenario_method_note
 
 _logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ _HTML_TEMPLATE = """\
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
       "Helvetica Neue", Arial, sans-serif;
          max-width: 1000px; margin: 0 auto; color: var(--ink); line-height: 1.65;
-         padding: 0 24px 48px
+         padding: 0 24px 48px;
          font-size: 15.5px; -webkit-font-smoothing: antialiased; }
   .report-header { display: flex; align-items: center; gap: 18px; padding: 28px 0 18px;
                    border-bottom: 3px solid var(--brand); margin-bottom: 6px; }
@@ -133,6 +133,10 @@ _HTML_TEMPLATE = """\
      it gets a narrower measure and more line spacing than the main narrative —
      ~75 characters is where continuous prose stays comfortable to scan. */
   .md-content { max-width: 68ch; line-height: 1.72; }
+  /* The main narrative shares md-content's styling but not its appendix
+     measure: capped at 68ch it sat in a narrow left column beside
+     full-width charts and tables. */
+  .md-content.narrative { max-width: none; }
   .md-content p { margin: 12px 0; }
   .md-content ul, .md-content ol { padding-left: 24px; }
   .md-content li { margin: 6px 0; }
@@ -271,7 +275,8 @@ _HTML_TEMPLATE = """\
   </div>
   <div class="title-block">
     <h1>{{ company_name or symbol }}
-    <span style="color:var(--ink-faint); font-weight:400">({{ symbol }})</span></h1>
+    {% if company_name and company_name != symbol %}
+    <span style="color:var(--ink-faint); font-weight:400">({{ symbol }})</span>{% endif %}</h1>
     <div
     class="subtitle">
         {{ "ETF Research Report" if asset_type == "etf" else "Equity Research Report" }}
@@ -507,7 +512,7 @@ _HTML_TEMPLATE = """\
   {% endif %}
 
   {% if etf_profile.get('total_assets_bn') is not none %}
-      <tr><td>AUM (bn)</td><td>${{ etf_profile['total_assets_bn'] }}B</td></tr>
+      <tr><td>AUM</td><td>${{ etf_profile['total_assets_bn'] }}B</td></tr>
   {% endif %}
 
   {% if etf_profile.get('expense_ratio') is not none %}
@@ -540,7 +545,9 @@ _HTML_TEMPLATE = """\
        <td>{{ "%.0f%%"|format(etf_profile['turnover_ratio'] * 100) }}</td></tr>
   {% endif %}
 
-  {% if etf_profile.get('index_tracked') %}
+  {# yfinance sometimes fills this with the category; only show a real index. #}
+  {% if etf_profile.get('index_tracked')
+        and etf_profile['index_tracked'] != etf_profile.get('category') %}
       <tr><td>Index / Benchmark</td><td>{{ etf_profile['index_tracked'] }}</td></tr>
   {% endif %}
 </table>
@@ -552,8 +559,10 @@ _HTML_TEMPLATE = """\
   <tr>
     <td>{{ h.get('Symbol') or h.get('symbol') or '—' }}</td>
     <td>{{ h.get('Name') or h.get('name') or '—' }}</td>
-    <td>{{ h.get('% of Net Assets')
-        or h.get('Holding Percent') or h.get('weight_pct') or '—' }}</td>
+    {# yfinance's "Holding Percent" is a fraction (0.0687 = 6.87%). #}
+    <td>{% if h.get('Holding Percent') is number %}{{ "%.2f%%"|format(h['Holding Percent'] * 100) }}
+        {%- elif h.get('weight_pct') is number %}{{ "%.2f%%"|format(h['weight_pct']) }}
+        {%- else %}{{ h.get('% of Net Assets') or '—' }}{% endif %}</td>
   </tr>
   {% endfor %}
 </table>
@@ -751,12 +760,12 @@ _HTML_TEMPLATE = """\
   </tbody>
 </table>
 {% if inv_rec and inv_rec.get('time_horizon') %}
-<p class="meta">Ratings apply over a {{ inv_rec['time_horizon'] }} horizon.</p>
+<p class="meta">Ratings apply over a horizon of {{ inv_rec['time_horizon']|lower }}.</p>
 {% endif %}
 
-{% if scenarios_table %}
+{% if valuation_method %}
 <h3 style="margin-bottom:.3em">Valuation method</h3>
-{{ scenarios_table }}
+{{ valuation_method }}
 {% endif %}
 
 <h3 style="margin-bottom:.3em">Risk and confidence scales</h3>
@@ -845,7 +854,7 @@ _TABLE_ROW_RE = re.compile(r"^\s{0,3}\|")
 # `[^()]{0,100}?` alternation backtracked badly on real report text.
 _SOURCE_PAREN_RE = re.compile(
     r"\s*\((?=[^()]{0,140}\))"  # open paren whose contents hold no nested parens
-    r"[^()]*?\b(?:sources?|as[-\s]of|per\s+the)\b[^()]*?\)",
+    r"[^()]*?\b(?:sources?|as[-\s]of|per\s+the|data\s+package)\b[^()]*?\)",
     re.IGNORECASE,
 )
 # Same note rendered as a trailing bracket note rather than parentheses.
@@ -930,6 +939,10 @@ def _strip_run_commentary(line: str) -> str:
     out = _RUN_PAREN_RE.sub("", line)
     out = _RUN_CLAUSE_RE.sub("", out)
     out = _drop_run_sentences(out)
+    if out == line:
+        # Nothing removed, nothing stranded — and the connective sweep below
+        # would otherwise delete a sentence-opening "However," from clean prose.
+        return line
     # Tidy what the removal stranded: doubled spaces, space-before-punctuation,
     # and an orphaned connective left dangling at the end of a clause.
     out = re.sub(r"\s+([.,;:)])", r"\1", out)
@@ -1387,6 +1400,15 @@ def _peers_table_html(peers: List[Dict[str, Any]]) -> str:
     )
 
 
+def _valuation_method_html(scenarios: List[Dict[str, Any]], identity_line: str) -> str:
+    """Appendix statement of the method; the grid itself stays in the body."""
+    if not scenarios:
+        return ""
+    return f"<p>{html.escape(scenario_method_note(scenarios))}</p>" + (
+        f"<p>{html.escape(identity_line)}</p>" if identity_line else ""
+    )
+
+
 def _scenarios_table_html(
     scenarios: List[Dict[str, Any]], identity_line: str = ""
 ) -> str:
@@ -1402,17 +1424,15 @@ def _scenarios_table_html(
             f"<tr><td><strong>{sc['scenario']}</strong></td>"
             f"<td>{sc['growth_pct']}%</td><td>{sc['discount_pct']}%</td>"
             f"<td>{sc['terminal_pct']}%</td>"
-            f"<td>${sc['intrinsic_per_share']}</td><td>{upside}</td></tr>"
+            f"<td>${sc['intrinsic_per_share']:,.2f}</td><td>{upside}</td></tr>"
         )
     return (
         '<div id="valuation-scenarios"><h3>Valuation Scenarios</h3><table>'
-        "<tr><th>Scenario</th><th>EPS Growth (3y)</th><th>Discount Rate</th>"
+        "<tr><th>Scenario</th><th>FCF Growth</th><th>WACC</th>"
         "<th>Terminal Growth</th>"
         "<th>Intrinsic Value / Share</th><th>vs Current Price</th></tr>"
         + "".join(rows)
-        + '</table><p class="meta">Two-stage DCF on consensus current-year EPS: '
-        "3 years at scenario growth, 2 years fading to terminal, Gordon terminal "
-        "value. Illustrative — sensitive to assumptions shown.</p>"
+        + f'</table><p class="meta">{html.escape(scenario_method_note(scenarios))}</p>'
         + (f'<p class="meta">{html.escape(identity_line)}</p>' if identity_line else "")
         + "</div>"
     )
@@ -1443,7 +1463,7 @@ def _sensitivity_table_html(
     rows = []
     for d, row_vals in zip(discs, values):
         cells = []
-        for v in row_vals:
+        for g, v in zip(growths, row_vals):
             if v is None:
                 cells.append("<td>—</td>")
                 continue
@@ -1451,8 +1471,9 @@ def _sensitivity_table_html(
             if current_price:
                 delta = (v - current_price) / current_price * 100
                 vs_price = f' <span class="meta">({delta:+.0f}%)</span>'
-            emph = " <strong>(base)</strong>" if d == base_d else ""
-            cells.append(f"<td>${v}{vs_price}{emph}</td>")
+            # Only the centre cell is the Base case, not its whole row.
+            emph = " <strong>(base)</strong>" if (d, g) == (base_d, base_g) else ""
+            cells.append(f"<td>${v:,.2f}{vs_price}{emph}</td>")
         rows.append(f"<tr><td><strong>{d}%</strong></td>{''.join(cells)}</tr>")
     return (
         '<div id="dcf-sensitivity"><h3>DCF Sensitivity</h3><table>'
@@ -2084,14 +2105,20 @@ class ReportGeneratorTool(BaseTool):
             revenue_chart_svg = Markup(
                 bar_chart_svg(
                     [k[2:7] for k, _ in items],
-                    [v for _, v in items],
-                    title="Quarterly Revenue (USD millions)",
+                    # Stored in millions; scale to dollars so _fmt picks the
+                    # unit ("$94.0B"), rather than "94.0K" + a fixed "M".
+                    [v * 1e6 for _, v in items],
+                    title="Quarterly Revenue",
+                    suffix="",
                 )
             )
         sector_chart_svg = ""
         sectors = chart_data.get("sector_weightings_pct") or {}
         if sectors:
-            top = sorted(sectors.items(), key=lambda kv: kv[1], reverse=True)[:10]
+            # Zero-weight sectors are rows of empty bars, not information.
+            top = sorted(
+                ((k, v) for k, v in sectors.items() if v), key=lambda kv: kv[1], reverse=True
+            )[:10]
             sector_chart_svg = Markup(
                 bar_chart_svg(
                     [k.replace("_", " ").title() for k, _ in top],
@@ -2197,7 +2224,7 @@ class ReportGeneratorTool(BaseTool):
             # reads as machine output and, worse, implies the figures are
             # live when they are a settled close.
             price_as_of=(
-                f"{(snap.get('price_basis') or 'close').capitalize()} "
+                f"{(snap.get('price_basis') or 'close').lower()} "
                 f"{str(snap['price_date'])[:10]}"
                 if (snap := (chart_data.get("snapshot") or {})).get("price_date")
                 else None
@@ -2240,10 +2267,12 @@ class ReportGeneratorTool(BaseTool):
             supporting=supporting,
             appendices=analysis_data.get("appendices") or {},
             detail_sections=detail_sections,
-            # The scenario grid also appears inline beside the valuation
-            # narrative; the appendix restates it with its assumptions so the
-            # method is disclosed where a reader checks methods.
-            scenarios_table=scenarios_table,
+            # The appendix states the method where a reader checks methods; the
+            # scenario grid itself is already in the valuation section. Markup:
+            # the env autoescapes, so a plain str would print its tags as text.
+            valuation_method=Markup(
+                _valuation_method_html(valuation_scenarios, identity_line)
+            ),
             disclaimer=(
                 settings.report_disclaimer
                 or "This report was produced by automated analysis of public "
