@@ -221,6 +221,10 @@ class ReportModel:
     # ── valuation ─────────────────────────────────────────────────────────────
 
     @property
+    def scenario_method_note(self) -> str:
+        return scenario_method_note(self.scenarios)
+
+    @property
     def scenarios(self) -> List[Dict[str, Any]]:
         return [
             s
@@ -454,7 +458,11 @@ class ReportModel:
             tiles.append(("Upside", f"{self.upside_pct:+.1f}%"))
         mcap = self.market_cap
         if mcap:
-            tiles.append(("Market cap", f"${mcap / 1e9:,.1f}B"))
+            tiles.append(
+                ("Market cap", f"${mcap / 1e12:,.2f}T")
+                if mcap >= 1e12
+                else ("Market cap", f"${mcap / 1e9:,.1f}B")
+            )
         pe = _num(ks.get("pe_ratio"))
         if pe:
             # Labelled because it is a market-data TTM multiple, not the ratio
@@ -505,3 +513,31 @@ class ReportModel:
     def is_renderable(self) -> bool:
         """Enough to produce a document at all."""
         return bool(self.narrative or self.rec or self.chart)
+
+
+_METHOD_RE = re.compile(r"(\d+)y growth \+ (\d+)y fade to ([\d.]+)%")
+
+
+def scenario_method_note(scenarios: List[Dict[str, Any]]) -> str:
+    """One sentence describing the scenario DCF, read from the scenarios.
+
+    Both renderers print it, so the HTML and PDF cannot describe the same
+    numbers differently (the HTML once carried a hard-coded description of an
+    EPS model that had since been replaced by this FCF one).
+    """
+    if not scenarios:
+        return ""
+    m = _METHOD_RE.search(str(scenarios[0].get("method") or ""))
+    if not m:
+        return (
+            "Discounted free cash flow per scenario, bridged through net debt "
+            "to equity value per share. Illustrative — sensitive to the "
+            "assumptions shown."
+        )
+    grow, fade, terminal = m.groups()
+    return (
+        f"Unlevered free-cash-flow DCF: {grow} years at the scenario growth "
+        f"rate, {fade} years fading to {terminal}% terminal growth, discounted "
+        "at each scenario's WACC and bridged through net debt to equity value "
+        "per share. Illustrative — sensitive to the assumptions shown."
+    )

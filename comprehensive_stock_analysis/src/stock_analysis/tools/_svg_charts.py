@@ -1,7 +1,7 @@
 """Pure-Python inline SVG charts for HTML reports — no plotting dependencies."""
 
 import html
-from typing import Dict, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 _BLUE = "#2b6cb0"
 _BLUE_LIGHT = "#bee3f8"
@@ -95,8 +95,13 @@ def line_chart_svg(
     lx, ly = x(len(pts) - 1), y(pts[-1][1])
     parts.append(f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="3.5" fill="{_BLUE}"/>')
     anchor = "end" if lx > width - 90 else "start"
+    # The end-anchored label spans ~50px left of the point; lift it clear of the
+    # highest point in that span so a dip at the end doesn't run the line
+    # through the text.
+    span = [y(v) for i, (_, v) in enumerate(pts) if x(i) >= lx - 56]
+    label_y = max(12.0, min(span + [ly]) - 8)
     parts.append(
-        f'<text x="{lx - 6 if anchor == "end" else lx + 6:.1f}" y="{ly - 8:.1f}" '
+        f'<text x="{lx - 6 if anchor == "end" else lx + 6:.1f}" y="{label_y:.1f}" '
         f'font-size="12" font-weight="600" fill="{_BLUE}" text-anchor="{anchor}">'
         f"{currency}{_fmt(pts[-1][1])}</text>"
     )
@@ -305,6 +310,7 @@ def rating_bar_svg(
             f"{title} ({total} analysts)</text>"
         )
     cx = float(pad_l)
+    seg_labels: List[Tuple[float, str, str]] = []
     for key, label, color in order:
         n = int(counts.get(key, 0) or 0)
         if n == 0:
@@ -320,10 +326,26 @@ def rating_bar_svg(
                 f'font-size="11.5" font-weight="700" fill="#ffffff" '
                 f'text-anchor="middle">{n}</text>'
             )
-        parts.append(
-            f'<text x="{cx + w / 2:.1f}" y="{bar_y + bar_h + 16}" font-size="10.5" '
-            f'fill="{_TEXT}" text-anchor="middle">{label if w > 70 else ""}</text>'
-        )
+        # A narrow segment (e.g. 3 of 44) still gets a name: the full label if it
+        # fits (~6px per char at 10.5px), else a short form.
+        short = label.replace("Strong ", "Str ")
+        shown = next((t for t in (label, short) if len(t) * 6 < w - 4), "")
+        seg_labels.append((cx + w / 2, shown, f"{label} {n}"))
         cx += w
+    label_y = bar_y + bar_h + 16
+    if all(shown for _, shown, _ in seg_labels):
+        for mid, shown, _ in seg_labels:
+            parts.append(
+                f'<text x="{mid:.1f}" y="{label_y}" font-size="10.5" '
+                f'fill="{_TEXT}" text-anchor="middle">{shown}</text>'
+            )
+    else:
+        # Some segment is too thin to name (2 of 60): one legend line instead,
+        # so no category is left as an unlabelled sliver.
+        legend = " · ".join(full for _, _, full in seg_labels)
+        parts.append(
+            f'<text x="{pad_l}" y="{label_y}" font-size="10.5" '
+            f'fill="{_TEXT}">{legend}</text>'
+        )
     parts.append("</svg>")
     return "".join(parts)
