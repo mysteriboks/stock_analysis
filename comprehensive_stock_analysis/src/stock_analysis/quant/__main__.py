@@ -10,6 +10,7 @@ from datetime import date
 from typing import List, Optional
 
 from ..config.settings import settings
+from .backtest.pit_store import build_benchmarks, build_pit_monthly_partitions
 from .disclosures.pipeline import (
     run_13f_sync,
     run_congress_sync,
@@ -66,6 +67,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         "compute-convergence", help="Compute 60d convergence scores"
     )
     p_conv.add_argument("--date", type=str, default=None, help="YYYY-MM-DD")
+
+    p_bm = sub.add_parser("build-benchmarks", help="Build SPY and T-bill benchmarks")
+    p_bm.add_argument("--years", type=int, default=20)
+
+    p_pit = sub.add_parser(
+        "build-pit-store", help="Build monthly PIT partitions for backtesting"
+    )
+    p_pit.add_argument("--start-date", type=str, default=None, help="YYYY-MM-DD")
+    p_pit.add_argument("--end-date", type=str, default=None, help="YYYY-MM-DD")
 
     args = parser.parse_args(argv)
 
@@ -127,6 +137,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(
             json.dumps(run_convergence_job(as_of_date=_parse_date(args.date)), indent=2)
         )
+        return 0
+
+    if args.command == "build-benchmarks":
+        bm = build_benchmarks(years=args.years)
+        print(json.dumps({"rows": len(bm)}, indent=2))
+        return 0
+
+    if args.command == "build-pit-store":
+        res = build_pit_monthly_partitions(
+            start_date=_parse_date(args.start_date),
+            end_date=_parse_date(args.end_date),
+        )
+        print(json.dumps(res, indent=2))
         return 0
 
     return 1

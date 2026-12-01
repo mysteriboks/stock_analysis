@@ -35,6 +35,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           Disclosures
         </a>
+        <a href="#/backtest" data-nav="backtest" class="sb-link">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          Backtest
+        </a>
         <a href="#/history" data-nav="history" class="sb-link">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
           History
@@ -492,6 +496,104 @@ python -m stock_analysis.quant build-snapshot</pre>
               </table>
             </div>
             <div id="disc-cong-empty" class="empty-state hidden">No Congress disclosures ingested yet. Run <code>python -m stock_analysis.quant sync-congress</code>.</div>
+          </div>
+        </section>
+
+        <!-- Backtest -->
+        <section id="view-backtest" class="view">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Strategy Backtester</h1>
+              <p class="page-sub" id="bt-meta">Point-in-time monthly rebalanced strategy simulation with survivorship reporting.</p>
+            </div>
+          </div>
+
+          <div id="bt-no-pit" class="panel hidden">
+            <h3>No PIT monthly partitions available yet</h3>
+            <p class="panel-sub">Build month-end PIT partitions and SPY/T-bill benchmarks from <code>comprehensive_stock_analysis/</code> first:</p>
+            <pre class="screener-cli-hint">python -m stock_analysis.quant build-benchmarks --years 15
+python -m stock_analysis.quant build-pit-store</pre>
+          </div>
+
+          <div class="panel">
+            <form id="bt-form" class="screener-controls" autocomplete="off">
+              <div class="screener-row">
+                <div class="field">
+                  <label for="bt-model">Model / Preset</label>
+                  <select id="bt-model"></select>
+                </div>
+                <div class="field">
+                  <label for="bt-lookback">Lookback (Years)</label>
+                  <select id="bt-lookback">
+                    <option value="5">5 Years</option>
+                    <option value="10" selected>10 Years</option>
+                    <option value="15">15 Years</option>
+                    <option value="20">20 Years / Max</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="bt-topn">Holdings (Top N)</label>
+                  <select id="bt-topn">
+                    <option value="10">Top 10</option>
+                    <option value="20" selected>Top 20</option>
+                    <option value="30">Top 30</option>
+                    <option value="50">Top 50</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="bt-timing">Rebalance Timing</label>
+                  <select id="bt-timing">
+                    <option value="month_end_close" selected>Month-End Close</option>
+                    <option value="next_open">Next-Day Open</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="bt-cost">Tx Cost (bps)</label>
+                  <input id="bt-cost" type="number" min="0" max="500" step="1" value="10" />
+                </div>
+              </div>
+              <div class="screener-filter-bar">
+                <label class="check screener-check"><input id="bt-div" type="checkbox" checked /> Reinvest Dividends</label>
+                <label class="check screener-check"><input id="bt-wf" type="checkbox" /> Walk-Forward Validation</label>
+                <label class="check screener-check"><input id="bt-mc" type="checkbox" checked /> Monte Carlo (1,000 resamples)</label>
+                <button id="bt-run-btn" type="submit" class="btn btn-primary btn-sm" style="margin-left:auto">Run Backtest</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="bt-progress-card" class="panel progress-card hidden">
+            <div class="progress-head">
+              <span class="progress-symbol" id="bt-prog-title">Backtest</span>
+              <span class="progress-stage" id="bt-prog-stage">Queued…</span>
+            </div>
+            <div class="progress-track"><div class="progress-bar" id="bt-prog-bar"></div></div>
+          </div>
+
+          <div id="bt-results" class="hidden" style="margin-top:18px">
+            <div id="bt-bias-banner" class="bt-bias-banner hidden"></div>
+            <div class="tabs" id="bt-tabs" style="margin-top:14px">
+              <button class="tab is-active" type="button" data-bt-tab="overview">Overview</button>
+              <button class="tab" type="button" data-bt-tab="heatmap">Monthly Heatmap</button>
+              <button class="tab" type="button" data-bt-tab="trades">Trade Log</button>
+              <button class="tab" type="button" data-bt-tab="walkforward">Walk-Forward</button>
+              <button class="tab" type="button" data-bt-tab="montecarlo">Monte Carlo</button>
+            </div>
+            <div id="bt-tab-overview" class="disc-panel"></div>
+            <div id="bt-tab-heatmap" class="disc-panel hidden"></div>
+            <div id="bt-tab-trades" class="disc-panel hidden"></div>
+            <div id="bt-tab-walkforward" class="disc-panel hidden"></div>
+            <div id="bt-tab-montecarlo" class="disc-panel hidden"></div>
+          </div>
+
+          <div class="panel" style="margin-top:22px">
+            <div class="panel-head"><h3>Recent Backtests</h3></div>
+            <div style="overflow-x:auto;margin-top:10px">
+              <table class="peers" id="bt-runs-table">
+                <thead><tr><th>Model</th><th>Status</th><th>CAGR</th><th>SPY CAGR</th><th>Sharpe</th><th>Max DD</th><th>Created</th><th></th></tr></thead>
+                <tbody id="bt-runs-body"></tbody>
+              </table>
+            </div>
+            <div id="bt-runs-empty" class="empty-state hidden" style="padding:24px">No backtests run yet.</div>
           </div>
         </section>
 
