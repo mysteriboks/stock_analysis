@@ -194,19 +194,52 @@ def build_pit_monthly_partitions(
     uni_df["first_seen"] = pd.to_datetime(uni_df["first_seen"]).dt.date
     uni_df["last_seen"] = pd.to_datetime(uni_df["last_seen"]).dt.date
 
-    # Cache loaded CIK raw facts in memory across months to avoid redundant reads;
-    # D+1 filtering happens strictly at `as_of_date = month_end`.
+    # Earliest trading date per security from actual price history (since
+    # security_master.first_seen reflects when the local universe was built,
+    # not the issuer's IPO date).
+    first_px_by_sid = prices_df.groupby("security_id")["date"].min().to_dict()
+    uni_df["_effective_start"] = uni_df.apply(
+        lambda r: min(
+            r["first_seen"],
+            first_px_by_sid.get(str(r["security_id"]), r["first_seen"]),
+        ),
+        axis=1,
+    )
+
+    # Pre-load each CIK's tag-filtered facts once into memory; D+1 visibility
+    # and restatement isolation are still strictly enforced via `facts_as_of`.
+    needed_tags = sorted(
+        {
+            t
+            for section in tag_aliases.values()
+            for tag_list in section.values()
+            for t in tag_list
+        }
+    )
+    raw_facts_cache: Dict[str, pd.DataFrame] = {}
+    from ..sec_facts import facts_path_for_cik
+
+    for cik in sorted(uni_df["cik"].astype(str).unique()):
+        p = facts_path_for_cik(cik, data_dir=resolved)
+        if p.exists():
+            raw_facts_cache[cik] = pq.read_table(
+                p, filters=[("tag", "in", needed_tags)]
+            ).to_pandas()
+
     pit_dir = resolved / "pit" / "monthly"
     pit_dir.mkdir(parents=True, exist_ok=True)
     months_written = 0
     total_rows = 0
+    # Companies file 10-Q/10-K ~4x/year: reuse TTM when a CIK has no new
+    # filings with `filed < month_end` since the previous month_end.
+    ttm_memo: Dict[str, tuple[Optional[date], Dict[str, Any]]] = {}
 
     for month_end in month_ends:
         # Securities alive at month_end (includes future-delisted names!)
-        alive_mask = (uni_df["first_seen"] <= month_end) & (
+        alive_mask = (uni_df["_effective_start"] <= month_end) & (
             uni_df["active"].astype(bool) | (uni_df["last_seen"] >= month_end)
         )
-        alive_df = uni_df[alive_mask].copy()
+        alive_df = uni_df[alive_mask].drop(columns=["_effective_start"]).copy()
         if alive_df.empty:
             continue
 
@@ -220,10 +253,21 @@ def build_pit_monthly_partitions(
 
         fundamentals_by_cik: Dict[str, Dict[str, Any]] = {}
         for cik in sorted(alive_df["cik"].astype(str).unique()):
-            facts_df = facts_as_of(cik, month_end, data_dir=resolved)
-            fundamentals_by_cik[cik] = compute_ttm(
-                facts_df, month_end, tag_aliases=tag_aliases
-            )
+            cached_df = raw_facts_cache.get(cik)
+            if cached_df is None or cached_df.empty:
+                continue
+            vis_filed = cached_df.loc[cached_df["filed"] < month_end, "filed"]
+            if vis_filed.empty:
+                continue
+            max_f = vis_filed.max()
+            prev = ttm_memo.get(cik)
+            if prev is not None and prev[0] == max_f:
+                fundamentals_by_cik[cik] = prev[1]
+                continue
+            facts_df = facts_as_of(cik, month_end, preloaded_df=cached_df)
+            ttm_res = compute_ttm(facts_df, month_end, tag_aliases=tag_aliases)
+            ttm_memo[cik] = (max_f, ttm_res)
+            fundamentals_by_cik[cik] = ttm_res
 
         snap_df = compute_metrics(
             alive_df,
