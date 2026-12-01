@@ -17,9 +17,15 @@ from .disclosures.pipeline import (
     run_convergence_job,
     run_form4_poll,
 )
+from .filing_diff import compute_filing_diff
+from .formula import evaluate_formula, validate_formula
 from .prices import backfill_prices
 from .sec_facts import backfill_facts
-from .snapshot import build_snapshot, get_latest_snapshot_meta
+from .snapshot import (
+    build_snapshot,
+    get_latest_snapshot_meta,
+    load_latest_snapshot_df,
+)
 from .universe import build_universe, load_security_master
 
 
@@ -76,6 +82,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     p_pit.add_argument("--start-date", type=str, default=None, help="YYYY-MM-DD")
     p_pit.add_argument("--end-date", type=str, default=None, help="YYYY-MM-DD")
+
+    p_fdiff = sub.add_parser(
+        "filing-diff", help="Diff consecutive 10-K/10-Q filings for red flags"
+    )
+    p_fdiff.add_argument("symbol", type=str)
+    p_fdiff.add_argument("--form", type=str, default="10-K", choices=["10-K", "10-Q"])
+    p_fdiff.add_argument("--summarize", action="store_true")
+
+    p_form = sub.add_parser(
+        "eval-formula", help="Validate and preview a formula against latest snapshot"
+    )
+    p_form.add_argument("expression", type=str)
+    p_form.add_argument("--top", type=int, default=10)
 
     args = parser.parse_args(argv)
 
@@ -150,6 +169,48 @@ def main(argv: Optional[List[str]] = None) -> int:
             end_date=_parse_date(args.end_date),
         )
         print(json.dumps(res, indent=2))
+        return 0
+
+    if args.command == "filing-diff":
+        res = compute_filing_diff(
+            args.symbol, form_type=args.form, summarize=bool(args.summarize)
+        )
+        print(
+            json.dumps(
+                {
+                    "symbol": res["symbol"],
+                    "form_type": res["form_type"],
+                    "risk_delta_level": res["risk_delta_level"],
+                    "red_flag_counts": res["red_flag_counts"],
+                    "red_flags": res["red_flags"][:15],
+                    "ai_summary": res.get("ai_summary"),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "eval-formula":
+        v = validate_formula(args.expression)
+        df, _ = load_latest_snapshot_df()
+        series = evaluate_formula(v.expression, df)
+        out_df = df[["ticker", "name"]].copy()
+        out_df["value"] = series
+        top_df = (
+            out_df.dropna(subset=["value"])
+            .sort_values("value", ascending=False)
+            .head(args.top)
+        )
+        print(
+            json.dumps(
+                {
+                    "expression": v.expression,
+                    "referenced_metrics": v.referenced_metrics,
+                    "top": top_df.to_dict(orient="records"),
+                },
+                indent=2,
+            )
+        )
         return 0
 
     return 1

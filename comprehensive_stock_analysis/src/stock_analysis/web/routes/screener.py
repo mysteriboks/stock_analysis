@@ -134,10 +134,16 @@ def resolve_model_spec(
 
 
 def _load_snapshot_or_404() -> tuple[pd.DataFrame, Dict[str, Any]]:
+    from ...quant.formula import materialize_custom_formulas
+
     try:
-        return load_latest_snapshot_df()
+        df, meta = load_latest_snapshot_df()
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    formulas = db.list_custom_formulas()
+    if formulas:
+        df = materialize_custom_formulas(df, formulas)
+    return df, meta
 
 
 def _opt_float(v: Any) -> Optional[float]:
@@ -216,6 +222,19 @@ def list_screener_metrics() -> Dict[str, Any]:
     ]
     items.extend(forensic_items)
     by_cat.setdefault("financial_health", []).extend(forensic_items)
+    for cf in db.list_custom_formulas():
+        entry = {
+            "id": f"custom:{cf['id']}",
+            "label": cf["name"],
+            "category": "custom",
+            "unit": cf.get("unit") or "number",
+            "direction": cf.get("direction") or "higher",
+            "scorable": True,
+            "formula": cf["expression"],
+            "inapplicable_sics": [],
+        }
+        items.append(entry)
+        by_cat.setdefault("custom", []).append(entry)
     return {"total": len(items), "items": items, "by_category": by_cat}
 
 

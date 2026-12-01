@@ -133,6 +133,7 @@ export async function loadScreener() {
   if (!initialized) {
     initialized = true;
     bindEvents();
+    bindPhaseEEvents();
   }
   try {
     const [status, metricsResp, presetsResp, modelsResp] = await Promise.all([
@@ -979,4 +980,169 @@ function quickAnalyze(symbol) {
   setTimeout(() => {
     startAnalysis({ symbol, depth: "standard", asset_type: "stock", use_cache: true });
   }, 60);
+}
+
+/* ── Phase E: NL Search & Formula Sandbox ───────────────────────────────── */
+
+function bindPhaseEEvents() {
+  const nlForm = $("#nl-search-form");
+  if (nlForm) nlForm.addEventListener("submit", onNlSearchSubmit);
+
+  const fToggle = $("#screener-formulas-toggle");
+  if (fToggle) {
+    fToggle.addEventListener("click", () => {
+      const panel = $("#formula-panel");
+      if (!panel) return;
+      const opening = panel.classList.toggle("hidden") === false;
+      if (opening) refreshFormulaList();
+    });
+  }
+  const fVal = $("#formula-validate");
+  if (fVal) fVal.addEventListener("click", onValidateFormula);
+  const fSave = $("#formula-save");
+  if (fSave) fSave.addEventListener("click", onSaveFormula);
+}
+
+async function onNlSearchSubmit(e) {
+  e.preventDefault();
+  const input = $("#nl-search-input");
+  const meta = $("#nl-search-meta");
+  const chipsHost = $("#nl-search-chips");
+  const q = (input?.value || "").trim();
+  if (!q) return;
+
+  meta.textContent = "Parsing query…";
+  chipsHost.innerHTML = "";
+  try {
+    const resp = await fetchJSON("/api/screener/nl-search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: q }),
+    });
+    const badge = resp.path === "fast_path" ? "Fast Path (0 LLM calls)" : "AI FilterAST";
+    meta.textContent = `${badge} · ${resp.count} matches (${resp.latency_ms} ms)` +
+      (resp.ast?.explanation ? ` — ${resp.ast.explanation}` : "");
+
+    const chips = resp.chips || [];
+    for (const ch of chips) {
+      chipsHost.append(
+        el("span", { class: "chip" }, ch.label)
+      );
+    }
+
+    // Apply parsed preset / filters directly to the live Screener
+    if (resp.ast?.preset_id && presetsById[resp.ast.preset_id]) {
+      loadSpecIntoState(presetsById[resp.ast.preset_id], { presetId: resp.ast.preset_id });
+    }
+    const newFilters = [];
+    if (resp.ast?.tickers?.length) {
+      newFilters.push({ field: "ticker", op: "in", value: resp.ast.tickers });
+    }
+    if (resp.ast?.sectors?.length) {
+      newFilters.push({ field: "sector", op: "in", value: resp.ast.sectors });
+    }
+    const opMap = { ">": "gt", ">=": "gte", "<": "lt", "<=": "lte", between: "between", in: "in", eq: "eq" };
+    for (const c of resp.ast?.conditions || []) {
+      newFilters.push({ field: c.metric_id, op: opMap[c.op] || c.op, value: c.value });
+    }
+    if (newFilters.length) {
+      state.filters = newFilters;
+      renderFilterChips();
+    }
+    await runActiveQuery();
+  } catch (err) {
+    meta.textContent = `Search failed: ${err.message}`;
+  }
+}
+
+async function refreshFormulaList() {
+  const host = $("#formula-list");
+  if (!host) return;
+  try {
+    const resp = await fetchJSON("/api/formulas");
+    const items = resp.items || [];
+    host.innerHTML = "";
+    if (!items.length) {
+      host.append(el("p", { class: "muted", style: "font-size:12px" }, "No saved custom formulas yet."));
+      return;
+    }
+    const tbl = el("table", { class: "peers" },
+      el("thead", {}, el("tr", {},
+        el("th", {}, "Metric ID"), el("th", {}, "Name"), el("th", {}, "Expression"), el("th", {}, "Dir"), el("th", {}, ""),
+      )),
+      el("tbody", {}, ...items.map((f) => el("tr", {},
+        el("td", {}, el("code", {}, f.metric_id)),
+        el("td", {}, f.name),
+        el("td", {}, el("code", {}, f.expression)),
+        el("td", {}, f.direction),
+        el("td", { style: "text-align:right" },
+          el("button", {
+            type: "button",
+            class: "btn btn-ghost btn-sm btn-danger",
+            onclick: async () => {
+              await fetchJSON(`/api/formulas/${encodeURIComponent(f.id)}`, { method: "DELETE" });
+              await reloadMetricCatalog();
+              await refreshFormulaList();
+            },
+          }, "Delete"),
+        ),
+      ))),
+    );
+    host.append(tbl);
+  } catch (err) {
+    host.textContent = `Unable to load formulas: ${err.message}`;
+  }
+}
+
+async function reloadMetricCatalog() {
+  const metricsResp = await fetchJSON("/api/screener/metrics");
+  metricCatalog = metricsResp.items || [];
+  metricsById = Object.fromEntries(metricCatalog.map((m) => [m.id, m]));
+  populateDropdowns();
+  renderColPicker();
+}
+
+async function onValidateFormula() {
+  const expr = ($("#formula-expr")?.value || "").trim();
+  const prev = $("#formula-preview");
+  if (!expr) return;
+  prev.textContent = "Validating…";
+  try {
+    const res = await fetchJSON("/api/formulas/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expression: expr }),
+    });
+    const p = res.preview;
+    prev.textContent = p
+      ? `Valid (${res.node_count} nodes) · Non-null: ${p.non_null}/${p.rows_evaluated} · Min ${fmtNum(p.min, 3)} / Median ${fmtNum(p.median, 3)} / Max ${fmtNum(p.max, 3)}`
+      : `Valid (${res.node_count} nodes) · Metrics: ${(res.referenced_metrics || []).join(", ")}`;
+  } catch (err) {
+    prev.textContent = `Invalid formula: ${err.message}`;
+  }
+}
+
+async function onSaveFormula() {
+  const name = ($("#formula-name")?.value || "").trim();
+  const expr = ($("#formula-expr")?.value || "").trim();
+  const direction = $("#formula-dir")?.value || "higher";
+  const prev = $("#formula-preview");
+  if (!name || !expr) {
+    prev.textContent = "Enter both a formula name and expression.";
+    return;
+  }
+  try {
+    const created = await fetchJSON("/api/formulas", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, expression: expr, direction }),
+    });
+    prev.textContent = `Saved as ${created.metric_id} — now selectable in Factor Weights & Filters.`;
+    $("#formula-name").value = "";
+    $("#formula-expr").value = "";
+    await reloadMetricCatalog();
+    await refreshFormulaList();
+  } catch (err) {
+    prev.textContent = `Save failed: ${err.message}`;
+  }
 }

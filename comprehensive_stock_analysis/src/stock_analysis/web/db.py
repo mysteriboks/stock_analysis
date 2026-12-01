@@ -15,7 +15,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..config.settings import settings
 
@@ -264,6 +264,40 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
     finished_at   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_bt_created ON backtest_runs(created_at DESC);
+CREATE TABLE IF NOT EXISTS custom_formulas (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE,
+    expression  TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    direction   TEXT NOT NULL DEFAULT 'higher',
+    unit        TEXT NOT NULL DEFAULT 'number',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS nl_search_log (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    query        TEXT NOT NULL,
+    path         TEXT NOT NULL,
+    status       TEXT NOT NULL,
+    ast_json     TEXT,
+    error        TEXT,
+    result_count INTEGER,
+    latency_ms   INTEGER,
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_nl_log_created
+    ON nl_search_log(created_at DESC);
+CREATE TABLE IF NOT EXISTS xray_snapshots (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    model_id             TEXT NOT NULL,
+    model_name           TEXT NOT NULL,
+    portfolio_score      REAL,
+    category_scores_json TEXT NOT NULL,
+    holdings_count       INTEGER NOT NULL,
+    created_at           TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_xray_model_created
+    ON xray_snapshots(model_id, created_at DESC);
 """
 
 
@@ -1405,6 +1439,226 @@ def delete_backtest_run(run_id: str) -> bool:
         cur = conn.execute("DELETE FROM backtest_runs WHERE id = ?", (run_id,))
         conn.commit()
         return cur.rowcount == 1
+
+
+# ── Custom formulas (Phase E) ────────────────────────────────────────────────
+
+
+def list_custom_formulas() -> List[Dict[str, Any]]:
+    _ensure()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM custom_formulas ORDER BY updated_at DESC, name ASC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_custom_formula(formula_id: str) -> Optional[Dict[str, Any]]:
+    _ensure()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM custom_formulas WHERE id = ?", (formula_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def create_custom_formula(row: Dict[str, Any]) -> Dict[str, Any]:
+    _ensure()
+    now = _now_iso()
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO custom_formulas
+                (id, name, expression, description, direction, unit,
+                 created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                row["id"],
+                row["name"],
+                row["expression"],
+                row.get("description") or "",
+                row.get("direction") or "higher",
+                row.get("unit") or "number",
+                row.get("created_at") or now,
+                row.get("updated_at") or now,
+            ),
+        )
+        conn.commit()
+    return get_custom_formula(row["id"])  # type: ignore[return-value]
+
+
+def update_custom_formula(
+    formula_id: str, updates: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    existing = get_custom_formula(formula_id)
+    if existing is None:
+        return None
+    fields: List[str] = []
+    vals: List[Any] = []
+    for col in ("name", "expression", "description", "direction", "unit"):
+        if col in updates and updates[col] is not None:
+            fields.append(f"{col} = ?")
+            vals.append(updates[col])
+    if not fields:
+        return existing
+    fields.append("updated_at = ?")
+    vals.append(_now_iso())
+    vals.append(formula_id)
+    with _connect() as conn:
+        conn.execute(
+            f"UPDATE custom_formulas SET {', '.join(fields)} WHERE id = ?",
+            tuple(vals),
+        )
+        conn.commit()
+    return get_custom_formula(formula_id)
+
+
+def delete_custom_formula(formula_id: str) -> bool:
+    _ensure()
+    with _connect() as conn:
+        cur = conn.execute("DELETE FROM custom_formulas WHERE id = ?", (formula_id,))
+        conn.commit()
+        return cur.rowcount == 1
+
+
+# ── NL search telemetry (Phase E) ────────────────────────────────────────────
+
+
+def log_nl_search(
+    *,
+    query: str,
+    path: str,
+    status: str,
+    ast: Optional[Dict[str, Any]] = None,
+    error: Optional[str] = None,
+    result_count: Optional[int] = None,
+    latency_ms: Optional[int] = None,
+) -> int:
+    _ensure()
+    with _connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO nl_search_log
+                (query, path, status, ast_json, error, result_count,
+                 latency_ms, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                query,
+                path,
+                status,
+                json.dumps(ast) if ast is not None else None,
+                error,
+                result_count,
+                latency_ms,
+                _now_iso(),
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid or 0)
+
+
+def list_nl_search_logs(
+    *, limit: int = 50, status: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    _ensure()
+    clauses: List[str] = []
+    params: List[Any] = []
+    if status:
+        clauses.append("status = ?")
+        params.append(status)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(int(limit))
+    with _connect() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM nl_search_log {where} "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            tuple(params),
+        ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        if d.get("ast_json"):
+            try:
+                d["ast"] = json.loads(d["ast_json"])
+            except Exception:
+                d["ast"] = None
+        else:
+            d["ast"] = None
+        out.append(d)
+    return out
+
+
+# ── Portfolio X-Ray snapshots (Phase E) ──────────────────────────────────────
+
+
+def save_xray_snapshot(
+    *,
+    model_id: str,
+    model_name: str,
+    portfolio_score: Optional[float],
+    category_scores: Dict[str, Any],
+    holdings_count: int,
+) -> Dict[str, Any]:
+    _ensure()
+    now = _now_iso()
+    with _connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO xray_snapshots
+                (model_id, model_name, portfolio_score,
+                 category_scores_json, holdings_count, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                model_id,
+                model_name,
+                portfolio_score,
+                json.dumps(category_scores),
+                int(holdings_count),
+                now,
+            ),
+        )
+        conn.commit()
+        snap_id = int(cur.lastrowid or 0)
+    return {
+        "id": snap_id,
+        "model_id": model_id,
+        "model_name": model_name,
+        "portfolio_score": portfolio_score,
+        "category_scores": category_scores,
+        "holdings_count": int(holdings_count),
+        "created_at": now,
+    }
+
+
+def list_xray_snapshots(
+    *, model_id: Optional[str] = None, limit: int = 20
+) -> List[Dict[str, Any]]:
+    _ensure()
+    if model_id:
+        sql = (
+            "SELECT * FROM xray_snapshots WHERE model_id = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT ?"
+        )
+        params: Tuple[Any, ...] = (model_id, int(limit))
+    else:
+        sql = (
+            "SELECT * FROM xray_snapshots " "ORDER BY created_at DESC, id DESC LIMIT ?"
+        )
+        params = (int(limit),)
+    with _connect() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["category_scores"] = json.loads(d.get("category_scores_json") or "{}")
+        except Exception:
+            d["category_scores"] = {}
+        out.append(d)
+    return out
 
 
 try:

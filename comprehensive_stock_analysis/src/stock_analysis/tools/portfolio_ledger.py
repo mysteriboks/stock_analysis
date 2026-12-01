@@ -238,3 +238,110 @@ def compute_benchmark_comparison(
         "beta": round(beta, 3) if beta is not None else None,
         "sharpe_ratio": round(sharpe, 3) if sharpe is not None else None,
     }
+
+
+def find_tlh_candidates(
+    transactions: List[Dict[str, Any]],
+    prices: Dict[str, float],
+    *,
+    min_loss_usd: float = 250.0,
+    min_loss_pct: float = 5.0,
+    as_of_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Identify open FIFO tax-loss harvesting lots and ±30-day wash-sale risks.
+
+    Pure function (no I/O). Flags any open lot whose unrealized loss meets both
+    ``min_loss_usd`` and ``min_loss_pct`` thresholds, classifies short-term
+    (<= 365 days) vs long-term (> 365 days), and checks ``transactions`` for
+    any buy of the same symbol within 30 calendar days of ``as_of_date``.
+    """
+    from datetime import date
+
+    ref_date = date.fromisoformat(as_of_date) if as_of_date else date.today()
+    positions = compute_positions(transactions)
+
+    # Index all buy dates per symbol for ±30-day wash-sale detection
+    buy_dates_by_sym: Dict[str, List[date]] = defaultdict(list)
+    for t in transactions:
+        if str(t.get("side", "")).lower() == "buy" and t.get("date"):
+            try:
+                buy_dates_by_sym[str(t["symbol"]).upper()].append(
+                    date.fromisoformat(str(t["date"])[:10])
+                )
+            except ValueError:
+                continue
+
+    candidates: List[Dict[str, Any]] = []
+    total_loss = 0.0
+    wash_count = 0
+
+    for sym, pos in sorted(positions.items()):
+        if pos["qty"] <= _EPS:
+            continue
+        cur_px = prices.get(sym)
+        if cur_px is None or cur_px <= 0:
+            continue
+
+        sym_buys = buy_dates_by_sym.get(sym.upper(), [])
+        for lot in pos.get("lots") or []:
+            qty = float(lot["qty"])
+            cost = float(lot["cost_basis"])
+            if qty <= _EPS or cost <= _EPS:
+                continue
+            cost_total = qty * cost
+            mkt_val = qty * float(cur_px)
+            unrealized = mkt_val - cost_total
+            unrealized_pct = (unrealized / cost_total) * 100.0
+            if unrealized > -abs(min_loss_usd) or unrealized_pct > -abs(min_loss_pct):
+                continue
+
+            lot_date_str = str(lot["date"])[:10]
+            try:
+                lot_dt = date.fromisoformat(lot_date_str)
+                days_held = max(0, (ref_date - lot_dt).days)
+            except ValueError:
+                lot_dt = None
+                days_held = 0
+            term = "long_term" if days_held > 365 else "short_term"
+
+            # Wash-sale risk: any buy within ±30 days of ref_date
+            recent_buys = [
+                bd.isoformat() for bd in sym_buys if abs((ref_date - bd).days) <= 30
+            ]
+            wash_risk = len(recent_buys) > 0
+            if wash_risk:
+                wash_count += 1
+            total_loss += abs(unrealized)
+
+            candidates.append(
+                {
+                    "symbol": sym,
+                    "lot_date": lot_date_str,
+                    "qty": round(qty, 6),
+                    "cost_basis": round(cost, 4),
+                    "current_price": round(float(cur_px), 4),
+                    "cost_total": round(cost_total, 2),
+                    "market_value": round(mkt_val, 2),
+                    "unrealized_loss": round(unrealized, 2),
+                    "unrealized_loss_pct": round(unrealized_pct, 2),
+                    "days_held": days_held,
+                    "term": term,
+                    "wash_sale_risk": wash_risk,
+                    "wash_sale_reason": (
+                        f"Purchase within ±30 days ({', '.join(recent_buys[:3])})"
+                        if wash_risk
+                        else None
+                    ),
+                }
+            )
+
+    candidates.sort(key=lambda c: c["unrealized_loss"])
+    return {
+        "as_of_date": ref_date.isoformat(),
+        "min_loss_usd": float(min_loss_usd),
+        "min_loss_pct": float(min_loss_pct),
+        "count": len(candidates),
+        "total_harvestable_loss": round(total_loss, 2),
+        "wash_sale_flagged_count": wash_count,
+        "candidates": candidates,
+    }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Any, Dict, List, Literal, Optional, Set
 
@@ -13,6 +14,11 @@ _FORENSIC_SCORABLE_IDS = frozenset({"piotroski_f", "altman_z", "beneish_m"})
 _FILTER_METADATA_FIELDS = frozenset(
     {"ticker", "exchange", "indices", "sic", "asset_type", "sector", "industry"}
 )
+_CUSTOM_FORMULA_RE = re.compile(r"^custom:[A-Za-z0-9_-]{1,64}$")
+
+
+def is_custom_formula_id(metric_id: str) -> bool:
+    return bool(_CUSTOM_FORMULA_RE.match(metric_id))
 
 
 @lru_cache(maxsize=1)
@@ -35,7 +41,7 @@ class FactorWeight(BaseModel):
     @classmethod
     def check_metric_id(cls, v: str) -> str:
         clean = v.strip()
-        if clean not in valid_metric_ids():
+        if clean not in valid_metric_ids() and not is_custom_formula_id(clean):
             raise ValueError(f"Unknown metric_id: {v!r}")
         return clean
 
@@ -49,7 +55,7 @@ class UniverseFilter(BaseModel):
     @classmethod
     def check_field(cls, v: str) -> str:
         clean = v.strip()
-        if clean not in valid_filter_fields():
+        if clean not in valid_filter_fields() and not is_custom_formula_id(clean):
             raise ValueError(f"Unknown filter field: {v!r}")
         return clean
 

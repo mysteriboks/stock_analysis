@@ -272,6 +272,21 @@ def run_backtest(
             t_exit = px_index.trade_date_for_month_end(me_nxt) or me_nxt
 
         pit_df = loaded_pit[m_cur]
+        custom_ids = [
+            fid
+            for fid in (
+                [f.metric_id for f in model.factors]
+                + [flt.field for flt in cfg.filters]
+            )
+            if fid.startswith("custom:")
+        ]
+        if custom_ids:
+            from ...web import db as web_db
+            from ..formula import materialize_custom_formulas
+
+            pit_df = materialize_custom_formulas(
+                pit_df, web_db.list_custom_formulas(), only_ids=custom_ids
+            )
         scored_df = score_universe(pit_df, model, filters=cfg.filters).scored_df
 
         picks = scored_df.head(int(cfg.top_n))

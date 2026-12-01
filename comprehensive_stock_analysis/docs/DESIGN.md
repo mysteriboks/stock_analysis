@@ -154,6 +154,10 @@ Phase C tracks SEC Form 4 insider buys/sells (`P`/`S` open-market trades isolate
 
 `quant/backtest/` evaluates any preset or custom scoring model over month-end PIT partitions (`pit/monthly/<YYYY-MM>.parquet`, built exclusively via `facts_as_of` with conservative D+1 filing visibility) and SPY / 3-month T-bill benchmarks (`benchmarks.parquet`). The simulator supports equal-weight Top-N portfolios (`10/20/30/50`), month-end close or next-day open execution, transaction costs in bps, automatic T-bill cash sleeve for unfilled slots, dividend reinvestment, deterministic delisting rules, and explicit survivorship-bias coverage reporting. Optional rolling Walk-Forward Optimization and seeded block-bootstrap Monte Carlo validation run on an isolated single-worker `BacktestRunner` (never touching `JobManager`, `llm_budget`, or `token_meter`) serving `#/backtest`.
 
+### 10. Formula Sandbox, NL Search, Filing Diff & X-Ray Completion (Phase E)
+
+Phase E adds a safe AST mathematical formula evaluator (`quant/formula.py`, persisted as `custom:<id>` across Screener and Backtester), a zero-LLM fast-path + schema-validated NL-to-Filter search engine (`quant/nl_search.py`, `config/nl_search.yaml`), a consecutive 10-K/10-Q Item 1A & Item 7 sentence-diff red-flag classifier (`quant/filing_diff.py`, `config/red_flags.yaml`), and Portfolio X-Ray factor-drift history (`xray_snapshots`) plus pure FIFO tax-loss harvesting with ±30-day wash-sale warnings (`portfolio_ledger.find_tlh_candidates`). Both optional LLM features share an isolated hourly limiter (`quant/llm_isolated.py`) and never touch `llm_budget` or `token_meter`.
+
 ## Data Flow (single analysis)
 
 ```

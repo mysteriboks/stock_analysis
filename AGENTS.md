@@ -118,7 +118,7 @@ A local single-user interface in `src/stock_analysis/web/` — FastAPI backend +
 
 #### Persistence
 
-`web/db.py` is a **SQLite** store at `data/app.db` (WAL mode, `busy_timeout=5000`) — tables: `watchlist`, `jobs`, `rec_history`, `alerts_log`, `settings_kv`, `schedules`, `rules`, `transactions`, `scoring_models`, `insider_trades`, `cusip_ticker_cache`, `super_investor_holdings`, `congress_trades`, `convergence_signals`, `backtest_runs`. It is the source of truth; in-memory structures are derived. On startup the FastAPI `lifespan` hook runs `manager.recover()` (resumes jobs still queued when the process last stopped, marks orphaned `running` rows) and a best-effort `backfill_rec_history()` (idempotent; never blocks startup), then `scheduler.start()` / `scheduler.stop()` on shutdown.
+`web/db.py` is a **SQLite** store at `data/app.db` (WAL mode, `busy_timeout=5000`) — tables: `watchlist`, `jobs`, `rec_history`, `alerts_log`, `settings_kv`, `schedules`, `rules`, `transactions`, `scoring_models`, `insider_trades`, `cusip_ticker_cache`, `super_investor_holdings`, `congress_trades`, `convergence_signals`, `backtest_runs`, `custom_formulas`, `nl_search_log`, `xray_snapshots`. It is the source of truth; in-memory structures are derived. On startup the FastAPI `lifespan` hook runs `manager.recover()` (resumes jobs still queued when the process last stopped, marks orphaned `running` rows) and a best-effort `backfill_rec_history()` (idempotent; never blocks startup), then `scheduler.start()` / `scheduler.stop()` on shutdown.
 
 #### Portfolio
 
@@ -201,6 +201,8 @@ A non-CrewAI library under `src/stock_analysis/quant/` maintains a local Parquet
 - `scoring/` (`schemas.py`, `normalize.py`, `presets.py`, `engine.py`, `prompt_context.py`) — pure NumPy/pandas multi-factor scoring engine supporting all 9 presets (`config/scoring_presets.yaml`), mid-rank percentiles, ±3σ winsorized Z-scores, 2-digit SIC sector-neutral normalization, strict filter-before-normalization, missing-data policies (`renormalize` / `exclude`), per-metric `audit_symbol()` breakdown, `compare_models()`, and CrewAI `{quant_data}` injection via `build_quant_prompt_block()`.
 - `disclosures/` (`form4.py`, `openfigi.py`, `form13f.py`, `congress.py`, `convergence.py`, `pipeline.py`) — Form 4 XML parser/poller (`P`/`S` open-market filter + 90-day net insider buy wired into `snapshot.py`), OpenFIGI CUSIP→ticker SQLite cache, 13F-HR Super Investor QoQ tracker (`config/super_investors.yaml`), provider-gated Congress STOCK Act sync (`get_congress_trades`, `{}` when keyless), and 60-day 4-family convergence scorer (`poll-form4`, `sync-13f`, `sync-congress`, `compute-convergence` CLI commands).
 - `backtest/` (`schemas.py`, `pit_store.py`, `metrics.py`, `engine.py`, `validation.py`, `runner.py`) — zero-look-ahead PIT month-end partition builder (`facts_as_of` only) and SPY/3-month T-bill benchmark builder (`build-benchmarks`, `build-pit-store` CLI commands), equal-weight portfolio simulator (`top_n ∈ {10,20,30,50}`, T-bill cash sleeve, transaction costs, delist rules, survivorship coverage report), institutional analytics (CAGR/Sharpe/Sortino/Calmar/drawdown/monthly heatmap), rolling Walk-Forward Optimization, seeded block-bootstrap Monte Carlo, and isolated `BacktestRunner`.
+- `formula.py` / `llm_isolated.py` / `nl_search.py` / `filing_diff.py` — safe AST formula sandbox (`custom:<id>`, `/api/formulas`, `eval-formula`), isolated sliding-window hourly LLM limiter (`NL_SEARCH_MAX_CALLS_PER_HOUR`, never touching `llm_budget`/`token_meter`), zero-LLM fast-path + schema-validated NL-to-Filter search (`config/nl_search.yaml`, `/api/screener/nl-search`), and consecutive 10-K/10-Q Item 1A/7 fuzzy diff + 7-category red-flag classifier (`config/red_flags.yaml`, `/api/filing-diff/{symbol}`, `filing-diff`).
+- Portfolio X-Ray completion: `portfolio_ledger.find_tlh_candidates()` (pure FIFO tax-loss harvesting + ±30-day wash-sale check, `/api/portfolio/tlh`) and `xray_snapshots` factor-drift persistence (`/api/portfolio/xray/history`).
 
 Output paths are **anchored to the project root** (`settings.PROJECT_ROOT`): `REPORT_OUTPUT_DIR`, `DATA_OUTPUT_DIR`, `QUANT_DATA_DIR`, and `CREW_LOG_FILE` resolve relative values against the project directory regardless of cwd.
 
@@ -231,6 +233,9 @@ All runtime settings live in `config/settings.py` as a Pydantic `BaseSettings` c
 | `FORM4_POLL_MINUTES` | `10` | Interval (minutes) for EDGAR Form 4 Atom feed polling |
 | `OPENFIGI_API_KEY` | — | Optional OpenFIGI API key for higher 13F CUSIP batch limits |
 | `QUANT_CONVERGENCE_MODEL` | `zscore_composite` | Default scoring preset used for top-decile convergence checks |
+| `NL_SEARCH_MAX_CALLS_PER_HOUR` | `60` | Isolated hourly cap for NL search and opt-in filing-diff summaries |
+| `NL_SEARCH_MODEL` | `openrouter/google/gemini-2.0-flash-001` | Fast model for NL search when OpenRouter is configured (else falls back to `LLM_MODEL`) |
+| `TLH_MIN_LOSS_USD` / `TLH_MIN_LOSS_PCT` | `250.0` / `5.0` | Default unrealized loss floors for Portfolio TLH lot scanning |
 | `DEBUG` | `false` | Debug mode flag |
 
 ### Docker

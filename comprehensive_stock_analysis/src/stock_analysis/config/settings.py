@@ -202,6 +202,17 @@ class Settings(BaseSettings):
         "zscore_composite", validation_alias="QUANT_CONVERGENCE_MODEL"
     )
 
+    # ── NL search, formula sandbox & TLH (Phase E) ────────────────────────────
+    nl_search_max_calls_per_hour: int = Field(
+        60, validation_alias="NL_SEARCH_MAX_CALLS_PER_HOUR"
+    )
+    nl_search_model: str = Field(
+        "openrouter/google/gemini-2.0-flash-001",
+        validation_alias="NL_SEARCH_MODEL",
+    )
+    tlh_min_loss_usd: float = Field(250.0, validation_alias="TLH_MIN_LOSS_USD")
+    tlh_min_loss_pct: float = Field(5.0, validation_alias="TLH_MIN_LOSS_PCT")
+
     # ── Validators ────────────────────────────────────────────────────────────
 
     @field_validator(

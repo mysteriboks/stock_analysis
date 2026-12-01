@@ -332,11 +332,95 @@ def portfolio_factor_xray(req: Optional[Dict[str, Any]] = None) -> Dict[str, Any
             "tilt": round(avg - 50.0, 2),
         }
 
+    port_score_rounded = round(portfolio_score, 2) if total_w > 0 else None
+    model_key = str(
+        body.get("model_id") or body.get("preset_id") or spec.id or spec.name
+    )
+    cat_score_map = {k: v["portfolio_score"] for k, v in category_exposure.items()}
+
+    prior_snaps = db.list_xray_snapshots(model_id=model_key, limit=1)
+    drift: Optional[Dict[str, Any]] = None
+    if prior_snaps:
+        prev = prior_snaps[0]
+        prev_score = prev.get("portfolio_score")
+        prev_cats = prev.get("category_scores") or {}
+        cat_deltas = {
+            cat: round(val - float(prev_cats[cat]), 2)
+            for cat, val in cat_score_map.items()
+            if cat in prev_cats
+        }
+        drift = {
+            "prior_snapshot_at": prev.get("created_at"),
+            "prior_portfolio_score": prev_score,
+            "portfolio_score_delta": (
+                round(port_score_rounded - float(prev_score), 2)
+                if port_score_rounded is not None and prev_score is not None
+                else None
+            ),
+            "category_deltas": cat_deltas,
+        }
+
+    if body.get("save_snapshot", True) and total_w > 0:
+        db.save_xray_snapshot(
+            model_id=model_key,
+            model_name=spec.name,
+            portfolio_score=port_score_rounded,
+            category_scores=cat_score_map,
+            holdings_count=len(open_pos),
+        )
+
     return {
+        "model_id": model_key,
         "model_name": spec.name,
         "snapshot_date": meta.get("date"),
         "scored_count": len(df),
-        "portfolio_score": round(portfolio_score, 2) if total_w > 0 else None,
+        "portfolio_score": port_score_rounded,
         "positions": xray_positions,
         "category_exposure": category_exposure,
+        "drift": drift,
     }
+
+
+@router.get("/portfolio/xray/history")
+def portfolio_xray_history(
+    model_id: Optional[str] = None,
+    limit: int = 20,
+) -> Dict[str, Any]:
+    items = db.list_xray_snapshots(model_id=model_id, limit=min(max(limit, 1), 100))
+    return {"count": len(items), "items": items}
+
+
+@router.get("/portfolio/tlh")
+def portfolio_tlh_candidates(
+    min_loss_usd: Optional[float] = None,
+    min_loss_pct: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Scan open FIFO lots for tax-loss harvesting candidates & wash-sale risks."""
+    from ...config.settings import settings
+    from ...tools.portfolio_ledger import compute_positions, find_tlh_candidates
+    from ...tools.providers import ROUTER
+
+    usd_floor = (
+        float(min_loss_usd)
+        if min_loss_usd is not None
+        else float(settings.tlh_min_loss_usd)
+    )
+    pct_floor = (
+        float(min_loss_pct)
+        if min_loss_pct is not None
+        else float(settings.tlh_min_loss_pct)
+    )
+    txs = db.list_transactions()
+    positions = compute_positions(txs)
+    open_syms = [s for s, p in positions.items() if p["qty"] > 1e-9]
+    prices: Dict[str, float] = {}
+    if open_syms:
+        quotes = ROUTER.get_batch_quotes(open_syms)
+        for s in open_syms:
+            q = quotes.get(s) or ROUTER.get_quote(s) or {}
+            px = q.get("price")
+            if px is not None:
+                prices[s] = float(px)
+    return find_tlh_candidates(
+        txs, prices, min_loss_usd=usd_floor, min_loss_pct=pct_floor
+    )
