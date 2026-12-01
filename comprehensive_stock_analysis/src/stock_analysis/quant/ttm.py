@@ -35,44 +35,52 @@ def _select_quarterly_window(
     tag_df: pd.DataFrame, end_cutoff: date
 ) -> Optional[Tuple[float, date]]:
     """Sum 4 non-overlapping quarters <= *end_cutoff*, deriving Q4 from FY if needed."""
-    scoped = tag_df[tag_df["period_end"] <= end_cutoff].copy()
-    if scoped.empty or "period_start" not in scoped.columns:
-        return None
-    scoped = scoped[scoped["period_start"].notna()].copy()
-    if scoped.empty:
+    if tag_df.empty or "period_start" not in tag_df.columns:
         return None
 
-    scoped["_days"] = scoped.apply(
-        lambda r: (r["period_end"] - r["period_start"]).days, axis=1
-    )
+    q_best: Dict[Tuple[date, date], Tuple[date, float]] = {}
+    fy_best: Dict[Tuple[date, date], Tuple[date, float]] = {}
+    has_filed = "filed" in tag_df.columns
+    filed_col = tag_df["filed"] if has_filed else [date.min] * len(tag_df)
 
-    quarters = scoped[
-        (scoped["_days"] >= _MIN_Q_DAYS) & (scoped["_days"] <= _MAX_Q_DAYS)
-    ].sort_values(by=["period_end", "filed"], ascending=[False, False])
-    quarters = quarters.drop_duplicates(
-        subset=["period_start", "period_end"], keep="first"
-    )
+    for ps, pe, fl, val in zip(
+        tag_df["period_start"],
+        tag_df["period_end"],
+        filed_col,
+        tag_df["value"],
+    ):
+        if ps is None or pd.isna(ps) or pe is None or pd.isna(pe):
+            continue
+        if pe > end_cutoff:
+            continue
+        days = (pe - ps).days
+        fl_d = fl if fl is not None and not pd.isna(fl) else date.min
+        fval = float(val)
+        key = (ps, pe)
+        if _MIN_Q_DAYS <= days <= _MAX_Q_DAYS:
+            prev = q_best.get(key)
+            if prev is None or fl_d > prev[0]:
+                q_best[key] = (fl_d, fval)
+        elif _MIN_FY_DAYS <= days <= _MAX_FY_DAYS:
+            prev = fy_best.get(key)
+            if prev is None or fl_d > prev[0]:
+                fy_best[key] = (fl_d, fval)
 
-    annuals = scoped[
-        (scoped["_days"] >= _MIN_FY_DAYS) & (scoped["_days"] <= _MAX_FY_DAYS)
-    ].sort_values(by=["period_end", "filed"], ascending=[False, False])
-    annuals = annuals.drop_duplicates(
-        subset=["period_start", "period_end"], keep="first"
+    if not q_best and not fy_best:
+        return None
+
+    q_rows: List[Tuple[date, date, float]] = [
+        (ps, pe, v) for (ps, pe), (_, v) in q_best.items()
+    ]
+    annuals_sorted = sorted(
+        ((ps, pe, v) for (ps, pe), (_, v) in fy_best.items()),
+        key=lambda x: x[1],
+        reverse=True,
     )
 
     # Synthesize Q4 when an annual FY covers Q1..Q3 but Q4 wasn't filed separately.
-    q_rows: List[Tuple[date, date, float]] = [
-        (r["period_start"], r["period_end"], float(r["value"]))
-        for r in quarters.to_dict(orient="records")
-    ]
-
-    for fy in annuals.to_dict(orient="records"):
-        fy_start: date = fy["period_start"]
-        fy_end: date = fy["period_end"]
-        fy_val = float(fy["value"])
-        # Check whether a standalone Q4 ending near fy_end already exists.
-        has_q4 = any(abs((qe - fy_end).days) <= 7 for _, qe, _ in q_rows)
-        if has_q4:
+    for fy_start, fy_end, fy_val in annuals_sorted:
+        if any(abs((qe - fy_end).days) <= 7 for _, qe, _ in q_rows):
             continue
         inner_qs = [
             (qs, qe, val)
@@ -80,7 +88,6 @@ def _select_quarterly_window(
             if qs >= fy_start - timedelta(days=7) and qe < fy_end - timedelta(days=60)
         ]
         if len(inner_qs) >= 3:
-            # Take the 3 latest non-overlapping quarters inside this FY.
             inner_sorted = sorted(inner_qs, key=lambda x: x[1], reverse=True)
             picked: List[Tuple[date, date, float]] = []
             for qs, qe, val in inner_sorted:
@@ -100,7 +107,6 @@ def _select_quarterly_window(
             selected.append((qs, qe, val))
         else:
             prev_start = selected[-1][0]
-            # Must precede previous quarter with small tolerance and no huge gap.
             gap = (prev_start - qe).days
             if -5 <= gap <= 20:
                 selected.append((qs, qe, val))
@@ -110,11 +116,10 @@ def _select_quarterly_window(
     if len(selected) == 4:
         return float(sum(v for _, _, v in selected)), selected[0][1]
 
-    # Fallback: if there are no 4 quarters, check latest FY ending <= end_cutoff.
-    if not annuals.empty:
-        latest_fy = annuals.iloc[0]
-        if not selected or latest_fy["period_end"] >= selected[0][1]:
-            return float(latest_fy["value"]), latest_fy["period_end"]
+    if annuals_sorted:
+        _, fy_end, fy_val = annuals_sorted[0]
+        if not selected or fy_end >= selected[0][1]:
+            return float(fy_val), fy_end
 
     return None
 
@@ -122,16 +127,30 @@ def _select_quarterly_window(
 def _select_instant_value(
     tag_df: pd.DataFrame, end_cutoff: date
 ) -> Optional[Tuple[float, date]]:
-    scoped = tag_df[tag_df["period_end"] <= end_cutoff].copy()
-    if scoped.empty:
+    if tag_df.empty:
         return None
-    if "period_start" in scoped.columns:
-        instants = scoped[scoped["period_start"].isna()]
-        if not instants.empty:
-            scoped = instants
-    scoped = scoped.sort_values(by=["period_end", "filed"], ascending=[False, False])
-    row = scoped.iloc[0]
-    return float(row["value"]), row["period_end"]
+    has_ps = "period_start" in tag_df.columns
+    has_filed = "filed" in tag_df.columns
+    ps_col = tag_df["period_start"] if has_ps else [None] * len(tag_df)
+    filed_col = tag_df["filed"] if has_filed else [date.min] * len(tag_df)
+
+    best_instant: Optional[Tuple[date, date, float]] = None
+    best_any: Optional[Tuple[date, date, float]] = None
+    for ps, pe, fl, val in zip(
+        ps_col, tag_df["period_end"], filed_col, tag_df["value"]
+    ):
+        if pe is None or pd.isna(pe) or pe > end_cutoff:
+            continue
+        fl_d = fl if fl is not None and not pd.isna(fl) else date.min
+        cand = (pe, fl_d, float(val))
+        if ps is None or pd.isna(ps):
+            if best_instant is None or cand[:2] > best_instant[:2]:
+                best_instant = cand
+        if best_any is None or cand[:2] > best_any[:2]:
+            best_any = cand
+
+    chosen = best_instant or best_any
+    return (chosen[2], chosen[0]) if chosen is not None else None
 
 
 def compute_ttm(
@@ -161,13 +180,14 @@ def compute_ttm(
         raw_max = df["filed"].max()
         latest_filing_date = raw_max.date() if hasattr(raw_max, "date") else raw_max
 
+    by_tag = {str(t): grp for t, grp in df.groupby("tag", sort=False)}
     current: Dict[str, float] = {}
     prior: Dict[str, float] = {}
 
     for metric_name, candidate_tags in duration_map.items():
         for tag in candidate_tags:
-            sub = df[df["tag"] == tag]
-            if sub.empty:
+            sub = by_tag.get(tag)
+            if sub is None or sub.empty:
                 continue
             curr_res = _select_quarterly_window(sub, as_of_date)
             if curr_res is not None:
@@ -182,8 +202,8 @@ def compute_ttm(
 
     for metric_name, candidate_tags in instant_map.items():
         for tag in candidate_tags:
-            sub = df[df["tag"] == tag]
-            if sub.empty:
+            sub = by_tag.get(tag)
+            if sub is None or sub.empty:
                 continue
             res = _select_instant_value(sub, as_of_date)
             if res is not None:

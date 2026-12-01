@@ -187,6 +187,8 @@ def facts_as_of(
     as_of_date: date,
     *,
     data_dir: Optional[Path] = None,
+    tags: Optional[Sequence[str]] = None,
+    preloaded_df: Optional[pd.DataFrame] = None,
 ) -> pd.DataFrame:
     """Sole PIT read path for SEC facts.
 
@@ -195,16 +197,24 @@ def facts_as_of(
     latest-filed value (breaking same-day ties by accession number), so
     restatements filed on or after ``as_of_date`` never leak backward.
     """
-    path = facts_path_for_cik(cik, data_dir=data_dir)
-    if not path.exists():
-        return _empty_facts_df()
+    if preloaded_df is not None:
+        df = preloaded_df
+    else:
+        path = facts_path_for_cik(cik, data_dir=data_dir)
+        if not path.exists():
+            return _empty_facts_df()
+        pq_filters = [("tag", "in", list(tags))] if tags else None
+        df = pq.read_table(path, filters=pq_filters).to_pandas()
 
-    df = pq.read_table(path).to_pandas()
     if df.empty:
         return _empty_facts_df()
+    if tags and preloaded_df is not None:
+        df = df[df["tag"].isin(tags)]
+        if df.empty:
+            return _empty_facts_df()
 
     # Conservative D+1 rule: facts filed on D become visible on D+1.
-    visible = df[df["filed"] < as_of_date].copy()
+    visible = df[df["filed"] < as_of_date]
     if visible.empty:
         return _empty_facts_df()
 
