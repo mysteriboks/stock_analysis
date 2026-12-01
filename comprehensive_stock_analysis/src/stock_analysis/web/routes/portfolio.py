@@ -1,7 +1,7 @@
 """Portfolio analysis, holdings ledger (transactions -> FIFO positions), and
 live-priced position enrichment."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 
@@ -210,4 +210,133 @@ def portfolio_dashboard(benchmark: str = "SPY") -> Dict[str, Any]:
         "value_series": value_series_data,
         "benchmark_symbol": benchmark,
         "benchmark_comparison": benchmark_comparison,
+    }
+
+
+@router.post("/portfolio/xray")
+def portfolio_factor_xray(req: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Score current open positions against a factor model (Portfolio X-Ray v1)."""
+    from ...quant.metrics import load_metric_registry
+    from ...quant.scoring.engine import score_universe
+    from ...quant.scoring.schemas import ScoringModelSpec
+    from ...quant.snapshot import load_latest_snapshot_df
+    from ...tools.portfolio_ledger import compute_positions
+    from .screener import resolve_model_spec
+
+    body = req or {}
+    inline_model = ScoringModelSpec(**body["model"]) if body.get("model") else None
+    spec = resolve_model_spec(
+        preset_id=body.get("preset_id") or "weighted_ranking",
+        model_id=body.get("model_id"),
+        model=inline_model,
+    )
+
+    txs = db.list_transactions()
+    positions = compute_positions(txs)
+    open_pos = {s: p for s, p in positions.items() if p["qty"] > 1e-9}
+    if not open_pos:
+        return {
+            "model_name": spec.name,
+            "snapshot_date": None,
+            "portfolio_score": None,
+            "positions": [],
+            "category_exposure": {},
+        }
+
+    try:
+        snap_df, meta = load_latest_snapshot_df()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    res = score_universe(snap_df, spec)
+    df = res.scored_df
+    by_ticker = {
+        str(r["ticker"]).upper(): (idx, r)
+        for idx, r in enumerate(df.to_dict(orient="records"))
+    }
+
+    raw_weights: Dict[str, float] = {}
+    for sym, pos in open_pos.items():
+        if sym in by_ticker:
+            _idx, srow = by_ticker[sym]
+            px = srow.get("close_price")
+            val = float(px) * pos["qty"] if px and px > 0 else pos["cost_basis_total"]
+        else:
+            val = pos["cost_basis_total"]
+        raw_weights[sym] = max(float(val), 0.0)
+
+    total_w = sum(w for s, w in raw_weights.items() if s in by_ticker)
+    meta_map = {m.id: m for m in load_metric_registry()}
+
+    xray_positions: List[Dict[str, Any]] = []
+    portfolio_score = 0.0
+    cat_scores: Dict[str, List[tuple[float, float]]] = {}
+
+    for sym, pos in sorted(open_pos.items()):
+        entry = by_ticker.get(sym)
+        if entry is None:
+            xray_positions.append(
+                {
+                    "symbol": sym,
+                    "qty": pos["qty"],
+                    "weight": 0.0,
+                    "composite_score": None,
+                    "rank": None,
+                    "piotroski_f": None,
+                    "altman_z": None,
+                    "beneish_m": None,
+                    "in_universe": False,
+                }
+            )
+            continue
+
+        idx, srow = entry
+        w = (raw_weights[sym] / total_w) if total_w > 0 else 0.0
+        comp = float(srow["composite_score"])
+        portfolio_score += w * comp
+
+        for mid in res.factor_ids:
+            cat = meta_map[mid].category if mid in meta_map else "financial_health"
+            sub_val = res.subscores[mid].iloc[idx]
+            if sub_val == sub_val:
+                cat_scores.setdefault(cat, []).append((w, float(sub_val)))
+
+        pf = srow.get("piotroski_f")
+        az = srow.get("altman_z")
+        bm = srow.get("beneish_m")
+        xray_positions.append(
+            {
+                "symbol": sym,
+                "qty": pos["qty"],
+                "weight": round(w, 4),
+                "composite_score": round(comp, 2),
+                "rank": int(srow["rank"]),
+                "piotroski_f": int(pf) if pf == pf and pf is not None else None,
+                "altman_z": (
+                    round(float(az), 2) if az == az and az is not None else None
+                ),
+                "beneish_m": (
+                    round(float(bm), 2) if bm == bm and bm is not None else None
+                ),
+                "in_universe": True,
+            }
+        )
+
+    category_exposure: Dict[str, Dict[str, float]] = {}
+    for cat, pairs in cat_scores.items():
+        w_sum = sum(w for w, _ in pairs)
+        avg = sum(w * v for w, v in pairs) / w_sum if w_sum > 0 else 50.0
+        category_exposure[cat] = {
+            "portfolio_score": round(avg, 2),
+            "universe_median": 50.0,
+            "tilt": round(avg - 50.0, 2),
+        }
+
+    return {
+        "model_name": spec.name,
+        "snapshot_date": meta.get("date"),
+        "scored_count": len(df),
+        "portfolio_score": round(portfolio_score, 2) if total_w > 0 else None,
+        "positions": xray_positions,
+        "category_exposure": category_exposure,
     }

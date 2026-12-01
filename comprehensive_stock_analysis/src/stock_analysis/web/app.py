@@ -20,6 +20,7 @@ from .routes import (
     providers,
     results,
     scorecard,
+    screener,
     watchlist,
 )
 
@@ -86,6 +87,7 @@ app.include_router(providers.router)
 app.include_router(automation.router)
 app.include_router(compare.router)
 app.include_router(scorecard.router)
+app.include_router(screener.router)
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 

@@ -208,6 +208,9 @@ fundamental:
        (many companies report one segment); never speculate a split.
     5. Valuation — current multiples vs the growth outlook; compare your view with
        the street consensus in {analyst_data} (price targets, EPS estimates, revisions).
+       Where {quant_data} includes cross-sectional factor rankings and
+       universe-median comparisons, weave those objective value, quality, and
+       profitability standings into your assessment; omit silently if unavailable.
     6. Management Commentary — if a recent earnings-call excerpt is available in
        {transcript_data}, note anything management said that changes or confirms
        the thesis above (guidance tone, one-off items, capital-allocation plans).
@@ -256,7 +259,10 @@ risk:
     options positioning inside {sentiment_data} (put/call ratio, implied
     volatility) for market-implied risk. For beta, VaR, Sharpe, and max drawdown
     call the 'Risk Calculator Tool' with symbol='{symbol}' — it fetches the
-    price history itself. Quantitative metrics close the report as context.
+    price history itself. Where {quant_data} includes Piotroski F-Score, Altman
+    Z-Score, or Beneish M-Score, incorporate those forensic checks into your
+    balance-sheet and earnings-quality risk conclusion. Quantitative metrics
+    close the report as context.
 
     On insider activity: judge it from OPEN-MARKET buys and sells only. Grants,
     option exercises, gifts and tax withholding are compensation mechanics, not

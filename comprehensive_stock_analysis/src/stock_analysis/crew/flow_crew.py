@@ -30,6 +30,7 @@ from ..agents import (
 from ..config.loader import config_loader
 from ..config.settings import settings
 from ..models.stock_data import InvestmentRecommendation
+from ..quant.scoring.prompt_context import build_quant_prompt_block
 from ..symbols import normalize_symbol
 from .event_listener import (  # noqa: F401 — registers event handlers on import
     event_listener,
@@ -596,6 +597,20 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         )
         # Dividend/buyback yields for the capital-allocation verdict.
         base["shareholder_returns_data"] = _blob("shareholder_returns", 2000)
+
+        # Deterministic quantitative rankings, forensic scores, and universe medians.
+        if settings.quant_enabled:
+            try:
+                base["quant_data"] = build_quant_prompt_block(self.state.symbol)
+            except Exception as exc:
+                _logger.debug(
+                    "Quant prompt context unavailable for %s: %s",
+                    self.state.symbol,
+                    exc,
+                )
+                base["quant_data"] = "Quant snapshot not available."
+        else:
+            base["quant_data"] = "Quant snapshot not available."
 
         return base
 
@@ -2154,31 +2169,48 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             markdown=True,
         )
         report_inputs = dict(self._inputs(), analyses_summary=summary)
-        try:
-            result = _run_crew([agent], [t], report_inputs, category="synthesis")
-            narrative = _strip_md_fences(_result_str(result))
-        except Exception as exc:
-            _logger.warning(
-                "Report crew failed for %s: %s; "
-                "HTML will fall back to the executive summary",
-                sym,
-                exc,
-            )
-            self.state.degradations.append(
-                f"report narrative: {exc} (HTML falls back to the executive summary)"
-            )
-            narrative = ""
+        # Free-provider pools intermittently return empty/malformed responses
+        # (crewai raises "'NoneType' object is not subscriptable" indexing
+        # response.choices[0]). One retry clears the transient case before we
+        # degrade the whole report to the executive summary.
+        narrative = ""
+        last_exc: Optional[Exception] = None
+        for attempt in (1, 2):
+            try:
+                result = _run_crew(
+                    [agent], [t], report_inputs, category="synthesis"
+                )
+                narrative = _strip_md_fences(_result_str(result))
+                if narrative.count("## ") >= 3:
+                    break
+                last_exc = None  # got text, just structurally short — no retry
+                break
+            except Exception as exc:
+                last_exc = exc
+                _logger.warning(
+                    "Report crew attempt %d failed for %s: %s",
+                    attempt,
+                    sym,
+                    exc,
+                )
         if narrative.count("## ") >= 3:
             self.state.report = narrative
             _write_report_file(sym, f"{sym}_comprehensive_report.md", narrative)
         else:
+            if last_exc is not None:
+                self.state.degradations.append(
+                    f"report narrative: {last_exc} after retry "
+                    "(HTML falls back to the executive summary)"
+                )
+            else:
+                self.state.degradations.append(
+                    "report narrative: malformed (fewer than 3 sections) — HTML "
+                    "falls back to the executive summary"
+                )
             _logger.warning(
-                "Narrative still malformed; "
-                "HTML will fall back to the executive summary"
-            )
-            self.state.degradations.append(
-                "report narrative: malformed (fewer than 3 sections) — HTML falls "
-                "back to the executive summary"
+                "Narrative unusable for %s; HTML will fall back to the "
+                "executive summary",
+                sym,
             )
             self.state.report = narrative
 

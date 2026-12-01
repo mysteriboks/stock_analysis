@@ -4,6 +4,7 @@ import { $, el, fetchJSON, fmtNum, fmtMoney, badgeClass, theme, navigate, makeSo
 
 let charts = [];
 let recBySymbol = {};
+let xraySelection = "preset:weighted_ranking";
 
 function destroyCharts() {
   charts.forEach((c) => { try { c.destroy(); } catch (_) {} });
@@ -119,7 +120,10 @@ async function loadDashboard() {
 
   $("#portfolio-empty").classList.toggle("hidden", data.positions.length > 0);
   host.innerHTML = "";
-  if (!data.positions.length) return;
+  if (!data.positions.length) {
+    $("#portfolio-xray")?.classList.add("hidden");
+    return;
+  }
 
   // Recommendations for the "advisor vs position" panel — best-effort.
   try {
@@ -134,6 +138,151 @@ async function loadDashboard() {
   if (data.benchmark_comparison) grid.append(chartPanel(`vs ${data.benchmark_symbol}`, benchmarkChart, data.benchmark_comparison));
   host.append(allocationAndTable(data));
   host.append(advisorVsPositionPanel(data.positions));
+  loadPortfolioXray();
+}
+
+async function loadPortfolioXray() {
+  const xrayHost = $("#portfolio-xray");
+  if (!xrayHost) return;
+
+  let presets = [];
+  let models = [];
+  try {
+    const [pResp, mResp] = await Promise.all([
+      fetchJSON("/api/screener/presets"),
+      fetchJSON("/api/screener/models"),
+    ]);
+    presets = pResp.items || [];
+    models = mResp || [];
+  } catch (_) {
+    xrayHost.classList.add("hidden");
+    return;
+  }
+
+  const sel = el("select", { id: "xray-model-select", style: "width:auto;min-width:210px" });
+  const pGrp = el("optgroup", { label: "Presets" });
+  for (const p of presets) {
+    const pid = p.id || String(p.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    pGrp.append(el("option", { value: `preset:${pid}` }, p.name));
+  }
+  sel.append(pGrp);
+  if (models.length) {
+    const mGrp = el("optgroup", { label: "Saved Models" });
+    for (const m of models) mGrp.append(el("option", { value: `model:${m.id}` }, m.name));
+    sel.append(mGrp);
+  }
+  sel.value = xraySelection;
+  sel.onchange = () => {
+    xraySelection = sel.value;
+    renderXrayBody(xrayHost, bodyHost);
+  };
+
+  const bodyHost = el("div", {});
+  xrayHost.innerHTML = "";
+  xrayHost.classList.remove("hidden");
+  xrayHost.append(
+    el("div", { class: "panel" },
+      el("div", { class: "panel-toolbar" },
+        el("div", {},
+          el("h3", {}, "Factor X-Ray"),
+          el("p", { class: "panel-sub" }, "Holdings-weighted factor score, category tilts vs. universe median (50.0), and forensic health."),
+        ),
+        sel,
+      ),
+      bodyHost,
+    ),
+  );
+  await renderXrayBody(xrayHost, bodyHost);
+}
+
+async function renderXrayBody(xrayHost, bodyHost) {
+  bodyHost.innerHTML = "";
+  bodyHost.append(el("p", { class: "muted", style: "margin-top:10px" }, "Scoring holdings…"));
+  const [kind, id] = (xraySelection || "preset:weighted_ranking").split(":", 2);
+  const payload = kind === "model" ? { model_id: id } : { preset_id: id || "weighted_ranking" };
+
+  let data;
+  try {
+    data = await fetchJSON("/api/portfolio/xray", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    bodyHost.innerHTML = "";
+    bodyHost.append(el("p", { class: "muted", style: "margin-top:10px" },
+      err.status === 404
+        ? "No quant snapshot available yet — build a snapshot to inspect factor X-Ray."
+        : `Factor X-Ray unavailable: ${err.message}`));
+    return;
+  }
+
+  bodyHost.innerHTML = "";
+  const inUniv = (data.positions || []).filter((p) => p.in_universe);
+  bodyHost.append(
+    el("div", { class: "tiles", style: "margin-top:14px" },
+      el("div", { class: "tile" },
+        el("div", { class: "k" }, "Portfolio Composite"),
+        el("div", { class: "v num" }, data.portfolio_score != null ? `${fmtNum(data.portfolio_score, 1)} / 100` : "—"),
+      ),
+      el("div", { class: "tile" },
+        el("div", { class: "k" }, "Holdings Scored"),
+        el("div", { class: "v num" }, `${inUniv.length} / ${(data.positions || []).length}`),
+      ),
+      el("div", { class: "tile" },
+        el("div", { class: "k" }, "Snapshot"),
+        el("div", { class: "v" }, data.snapshot_date || "—"),
+      ),
+    ),
+  );
+
+  const cats = Object.entries(data.category_exposure || {});
+  if (cats.length) {
+    const tilts = el("div", { class: "xray-tilts", style: "margin-top:14px" });
+    for (const [cat, info] of cats) {
+      const tilt = Number(info.tilt || 0);
+      const pct = Math.max(0, Math.min(100, Number(info.portfolio_score || 50)));
+      tilts.append(
+        el("div", { class: "xray-tilt-row" },
+          el("span", { class: "xray-cat" }, cat.replace(/_/g, " ")),
+          el("div", { class: "xray-bar-track" },
+            el("div", { class: "xray-bar-mid" }),
+            el("div", { class: `xray-bar-fill ${tilt >= 0 ? "is-pos" : "is-neg"}`, style: `width:${pct}%` }),
+          ),
+          el("span", { class: `xray-val num ${tilt >= 0 ? "pos" : "neg"}` },
+            `${fmtNum(info.portfolio_score, 1)} (${tilt >= 0 ? "+" : ""}${fmtNum(tilt, 1)})`),
+        ),
+      );
+    }
+    bodyHost.append(tilts);
+  }
+
+  const thead = el("thead", {}, el("tr", {},
+    ["Symbol", "Weight", "Score", "Univ. Rank", "Piotroski F", "Altman Z", "Beneish M"].map((h) => el("th", {}, h))));
+  const tbody = el("tbody", {});
+  const renderXrayRow = (p) => el("tr", { class: "clickable", onclick: () => navigate(`#/report/${p.symbol}`) },
+    el("td", {}, el("span", { class: "wl-sym" }, p.symbol)),
+    el("td", { class: "num" }, p.in_universe ? fmtNum(p.weight * 100, 1) + "%" : "—"),
+    el("td", { class: "num" }, p.in_universe ? fmtNum(p.composite_score, 1) : "Not in snapshot"),
+    el("td", { class: "num" }, p.rank != null ? `#${p.rank} / ${data.scored_count}` : "—"),
+    el("td", { class: "num" }, p.piotroski_f != null ? `${p.piotroski_f}/9` : "—"),
+    el("td", { class: "num" }, fmtNum(p.altman_z, 2)),
+    el("td", { class: "num" }, fmtNum(p.beneish_m, 2)),
+  );
+  makeSortable(thead, tbody, data.positions || [], renderXrayRow, [
+    (p) => p.symbol,
+    (p) => p.weight,
+    (p) => p.composite_score,
+    (p) => p.rank,
+    (p) => p.piotroski_f,
+    (p) => p.altman_z,
+    (p) => p.beneish_m,
+  ]);
+  bodyHost.append(
+    el("div", { style: "margin-top:14px;overflow-x:auto" },
+      el("table", { class: "peers" }, thead, tbody),
+    ),
+  );
 }
 
 function totalsRow(data) {

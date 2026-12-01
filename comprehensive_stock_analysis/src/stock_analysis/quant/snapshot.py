@@ -27,6 +27,7 @@ _logger = logging.getLogger(__name__)
 
 _MIN_MARKET_CAP = 50_000_000.0
 _MIN_MEDIAN_DOLLAR_VOL_20D = 1_000_000.0
+_SNAPSHOT_DF_CACHE: Optional[Tuple[str, float, pd.DataFrame, Dict[str, Any]]] = None
 
 
 def _resolve_data_dir(data_dir: Optional[Path] = None) -> Path:
@@ -322,3 +323,29 @@ def get_symbol_snapshot(
             "snapshot_date": meta.get("date"),
         },
     }
+
+
+def load_latest_snapshot_df(
+    data_dir: Optional[Path] = None,
+) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """Load the latest validated daily snapshot Parquet + metadata (mtime-cached)."""
+    global _SNAPSHOT_DF_CACHE
+    meta = get_latest_snapshot_meta(data_dir)
+    if not meta or not meta.get("path"):
+        raise FileNotFoundError("No published quant snapshot (latest.json missing)")
+    snap_path = Path(meta["path"])
+    if not snap_path.exists():
+        raise FileNotFoundError(f"Snapshot Parquet missing: {snap_path}")
+
+    mtime = snap_path.stat().st_mtime
+    cache_key = str(snap_path.resolve())
+    if (
+        _SNAPSHOT_DF_CACHE is not None
+        and _SNAPSHOT_DF_CACHE[0] == cache_key
+        and _SNAPSHOT_DF_CACHE[1] == mtime
+    ):
+        return _SNAPSHOT_DF_CACHE[2], _SNAPSHOT_DF_CACHE[3]
+
+    df = pq.read_table(snap_path).to_pandas()
+    _SNAPSHOT_DF_CACHE = (cache_key, mtime, df, meta)
+    return df, meta
