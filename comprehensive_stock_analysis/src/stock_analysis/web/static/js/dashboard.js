@@ -470,33 +470,50 @@ function peersTable(peers) {
 // pre-baked chart_data.json series (single line, 1y weekly) if the live
 // endpoint is unreachable, so the panel never renders empty.
 function priceChartPanel(symbol, fallbackHistory) {
-  const state = { period: "1y", compareSymbols: [] };
+  const state = { period: "1y", compareSymbols: [], showDisclosures: true };
   const canvas = el("canvas");
   const chartHost = el("div", { style: "margin-top:12px" }, canvas);
   let chartInstance = null;
 
-  function setChart(seriesList) {
+  function setChart(seriesList, overlays = null) {
     if (chartInstance) {
       try { chartInstance.destroy(); } catch (_) { /* noop */ }
       const idx = charts.indexOf(chartInstance);
       if (idx >= 0) charts.splice(idx, 1);
     }
-    chartInstance = renderPriceChart(canvas, seriesList);
+    chartInstance = renderPriceChart(canvas, seriesList, overlays);
     charts.push(chartInstance);
   }
 
   async function refetch() {
     const compareParam = state.compareSymbols.length ? `&compare=${state.compareSymbols.join(",")}` : "";
+    const wantOverlays = state.showDisclosures && !state.compareSymbols.length;
     try {
-      const data = await fetchJSON(`/api/reports/${symbol}/prices?period=${state.period}${compareParam}`);
-      setChart(data.series.length ? data.series : [{ symbol, bars: fallbackHistory }]);
+      const [data, overlays] = await Promise.all([
+        fetchJSON(`/api/reports/${symbol}/prices?period=${state.period}${compareParam}`),
+        wantOverlays
+          ? fetchJSON(`/api/disclosures/${symbol}/timeline?period=${state.period}`).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      setChart(data.series.length ? data.series : [{ symbol, bars: fallbackHistory }], overlays);
     } catch (_) {
       setChart([{ symbol, bars: fallbackHistory }]);
     }
   }
 
+  const overlayToggle = el("label", { class: "disc-overlay-toggle" },
+    (() => {
+      const cb = el("input", { type: "checkbox" });
+      cb.checked = state.showDisclosures;
+      cb.onchange = () => { state.showDisclosures = cb.checked; refetch(); };
+      return cb;
+    })(),
+    el("span", {}, "Insider / Congress markers"),
+  );
+
   const controls = el("div", { class: "panel-toolbar" },
     periodSelector(state.period, (p) => { state.period = p; refetch(); }),
+    overlayToggle,
     symbolChipInput({
       getSymbols: () => state.compareSymbols,
       onChange: (syms) => { state.compareSymbols = syms; refetch(); },

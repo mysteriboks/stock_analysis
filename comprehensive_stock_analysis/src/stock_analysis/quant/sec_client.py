@@ -159,6 +159,10 @@ class SecClient:
         last_resp.raise_for_status()
         return last_resp
 
+    def get_text(self, url: str, *, params: Optional[Dict[str, Any]] = None) -> str:
+        """Fetch a URL and return its decoded text body (XML, Atom, HTML)."""
+        return self.get(url, params=params).text
+
     def get_json(self, url: str, *, params: Optional[Dict[str, Any]] = None) -> Any:
         """Fetch a URL and decode its JSON payload."""
         return self.get(url, params=params).json()

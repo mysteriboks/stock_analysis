@@ -35,6 +35,8 @@ _scheduler: Optional[BackgroundScheduler] = None
 _QUOTE_POLL_JOB_ID = "_internal_quote_poll"
 _QUOTE_POLL_MINUTES = 15
 _QUANT_SNAPSHOT_JOB_ID = "_internal_quant_snapshot"
+_FORM4_POLL_JOB_ID = "_internal_form4_poll"
+_DISCLOSURES_DAILY_JOB_ID = "_internal_disclosures_daily"
 
 
 def _run_quant_snapshot() -> None:
@@ -45,6 +47,42 @@ def _run_quant_snapshot() -> None:
         run_pipeline(incremental=True)
     except Exception as exc:
         _logger.warning("quant snapshot job failed: %s", exc)
+        return
+    try:
+        from . import rules as rules_mod
+
+        rules_mod.evaluate_score_rules()
+    except Exception as exc:
+        _logger.debug("score rule evaluation skipped: %s", exc)
+
+
+def _run_form4_poll() -> None:
+    """Internal Form 4 poller (no LLM calls): fetches new insider buys/sells."""
+    try:
+        from ..quant.disclosures.pipeline import run_form4_poll
+
+        run_form4_poll()
+    except Exception as exc:
+        _logger.debug("form4 poll skipped: %s", exc)
+
+
+def _run_disclosures_daily() -> None:
+    """Internal daily 13F/Congress/convergence sync (zero LLM calls)."""
+    from ..quant.disclosures.pipeline import (
+        run_13f_sync,
+        run_congress_sync,
+        run_convergence_job,
+    )
+
+    for label, fn in (
+        ("13F sync", run_13f_sync),
+        ("Congress sync", run_congress_sync),
+        ("Convergence job", run_convergence_job),
+    ):
+        try:
+            fn()
+        except Exception as exc:
+            _logger.debug("%s skipped: %s", label, exc)
 
 
 def _poll_price_rules() -> None:
@@ -111,6 +149,21 @@ def start() -> None:
             )
         except Exception as exc:
             _logger.warning("quant snapshot cron invalid (%s)", exc)
+        _scheduler.add_job(
+            _run_form4_poll,
+            trigger=IntervalTrigger(minutes=max(1, int(settings.form4_poll_minutes))),
+            id=_FORM4_POLL_JOB_ID,
+            replace_existing=True,
+        )
+        _scheduler.add_job(
+            _run_disclosures_daily,
+            trigger=CronTrigger(
+                hour=18, minute=0, day_of_week="mon-fri", timezone="America/New_York"
+            ),
+            id=_DISCLOSURES_DAILY_JOB_ID,
+            replace_existing=True,
+            misfire_grace_time=3600,
+        )
     _logger.info(
         "scheduler started with %d enabled schedule(s)", len(db.list_schedules())
     )

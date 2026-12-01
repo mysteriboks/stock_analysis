@@ -344,6 +344,11 @@ _RULE_TYPES = (
     "recommendation_changed",
     "confidence_dropped",
     "earnings_within_days",
+    "score_cross_above",
+    "score_cross_below",
+    "insider_buy_above",
+    "super_investor_new_position",
+    "convergence_at_least",
 )
 
 
@@ -351,6 +356,7 @@ class RuleCreateRequest(BaseModel):
     symbol: str
     rule_type: Literal[_RULE_TYPES]  # type: ignore[valid-type]
     threshold: Optional[float] = None
+    params: Dict[str, Any] = Field(default_factory=dict)
     cooldown_min: int = Field(60, ge=1, le=1440)
 
     @field_validator("symbol")
@@ -368,6 +374,10 @@ class RuleCreateRequest(BaseModel):
             "price_below",
             "pct_move_day",
             "earnings_within_days",
+            "score_cross_above",
+            "score_cross_below",
+            "insider_buy_above",
+            "convergence_at_least",
         }
         if self.rule_type in needs_threshold and self.threshold is None:
             raise ValueError(f"rule_type {self.rule_type!r} requires a threshold")
@@ -379,6 +389,7 @@ class RuleItem(BaseModel):
     symbol: str
     rule_type: str
     threshold: Optional[float] = None
+    params: Dict[str, Any] = Field(default_factory=dict)
     cooldown_min: int
     enabled: bool
     created_at: str

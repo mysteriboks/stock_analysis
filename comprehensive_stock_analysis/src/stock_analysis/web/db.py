@@ -11,10 +11,11 @@ thread and the asyncio event loop can both touch the DB safely; WAL mode keeps
 their reads/writes from blocking each other.
 """
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from ..config.settings import settings
 
@@ -162,6 +163,93 @@ CREATE TABLE IF NOT EXISTS scoring_models (
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS insider_trades (
+    id               TEXT PRIMARY KEY,
+    accession_no     TEXT NOT NULL,
+    line_no          INTEGER NOT NULL,
+    symbol           TEXT NOT NULL,
+    issuer_cik       TEXT NOT NULL,
+    insider_name     TEXT NOT NULL,
+    role_bucket      TEXT NOT NULL,
+    officer_title    TEXT DEFAULT '',
+    is_director      INTEGER NOT NULL DEFAULT 0,
+    is_ten_pct_owner INTEGER NOT NULL DEFAULT 0,
+    tx_code          TEXT NOT NULL,
+    is_open_market   INTEGER NOT NULL DEFAULT 0,
+    acq_disp         TEXT DEFAULT '',
+    shares           REAL NOT NULL,
+    price            REAL,
+    usd_value        REAL,
+    tx_date          TEXT NOT NULL,
+    filed_date       TEXT NOT NULL,
+    edgar_url        TEXT DEFAULT '',
+    created_at       TEXT NOT NULL,
+    UNIQUE(accession_no, line_no)
+);
+CREATE INDEX IF NOT EXISTS idx_insider_sym_date ON insider_trades(symbol, tx_date);
+CREATE INDEX IF NOT EXISTS idx_insider_filed ON insider_trades(filed_date);
+CREATE TABLE IF NOT EXISTS cusip_ticker_cache (
+    cusip       TEXT PRIMARY KEY,
+    ticker      TEXT,
+    issuer_name TEXT DEFAULT '',
+    source      TEXT NOT NULL,
+    resolved_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS super_investor_holdings (
+    id                   TEXT PRIMARY KEY,
+    manager_cik          TEXT NOT NULL,
+    manager_name         TEXT NOT NULL,
+    report_date          TEXT NOT NULL,
+    filed_date           TEXT NOT NULL,
+    cusip                TEXT NOT NULL,
+    symbol               TEXT,
+    issuer_name          TEXT DEFAULT '',
+    shares               REAL NOT NULL,
+    value_usd            REAL NOT NULL,
+    weight_pct           REAL NOT NULL,
+    action               TEXT NOT NULL,
+    qoq_share_change_pct REAL,
+    edgar_url            TEXT DEFAULT '',
+    UNIQUE(manager_cik, report_date, cusip)
+);
+CREATE INDEX IF NOT EXISTS idx_13f_sym_date
+    ON super_investor_holdings(symbol, report_date);
+CREATE INDEX IF NOT EXISTS idx_13f_mgr_date
+    ON super_investor_holdings(manager_cik, report_date);
+CREATE TABLE IF NOT EXISTS congress_trades (
+    id              TEXT PRIMARY KEY,
+    source          TEXT NOT NULL,
+    disclosure_id   TEXT NOT NULL,
+    symbol          TEXT NOT NULL,
+    member          TEXT NOT NULL,
+    chamber         TEXT NOT NULL,
+    party           TEXT DEFAULT '',
+    owner           TEXT DEFAULT '',
+    tx_type         TEXT NOT NULL,
+    amount_range    TEXT DEFAULT '',
+    amount_low      REAL,
+    amount_high     REAL,
+    tx_date         TEXT NOT NULL,
+    disclosure_date TEXT NOT NULL,
+    lag_days        INTEGER,
+    UNIQUE(source, disclosure_id)
+);
+CREATE INDEX IF NOT EXISTS idx_congress_sym_date ON congress_trades(symbol, tx_date);
+CREATE TABLE IF NOT EXISTS convergence_signals (
+    id                  TEXT PRIMARY KEY,
+    as_of_date          TEXT NOT NULL,
+    symbol              TEXT NOT NULL,
+    score               INTEGER NOT NULL,
+    insider_flag        INTEGER NOT NULL DEFAULT 0,
+    super_investor_flag INTEGER NOT NULL DEFAULT 0,
+    congress_flag       INTEGER NOT NULL DEFAULT 0,
+    quant_flag          INTEGER NOT NULL DEFAULT 0,
+    families_json       TEXT NOT NULL DEFAULT '{}',
+    evidence_json       TEXT NOT NULL DEFAULT '{}',
+    UNIQUE(as_of_date, symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_conv_date_score
+    ON convergence_signals(as_of_date, score);
 """
 
 
@@ -181,6 +269,13 @@ def init_db() -> None:
         if "resume" not in job_columns:
             conn.execute(
                 "ALTER TABLE jobs ADD COLUMN resume INTEGER NOT NULL DEFAULT 0"
+            )
+        rule_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(rules)").fetchall()
+        }
+        if "params" not in rule_columns:
+            conn.execute(
+                "ALTER TABLE rules ADD COLUMN params TEXT NOT NULL DEFAULT '{}'"
             )
         conn.commit()
     _import_legacy_watchlist()
@@ -525,18 +620,38 @@ def record_schedule_run(schedule_id: str, result: str) -> None:
 
 
 # ── Alert rules ──────────────────────────────────────────────────────────────
+def _decode_rule(row: sqlite3.Row) -> Dict[str, Any]:
+    out = dict(row)
+    raw_params = out.get("params")
+    if isinstance(raw_params, str):
+        try:
+            parsed = json.loads(raw_params or "{}")
+            out["params"] = parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            out["params"] = {}
+    elif not isinstance(raw_params, dict):
+        out["params"] = {}
+    return out
+
+
 def add_rule(rule: Dict[str, Any]) -> None:
     _ensure()
+    raw_params = rule.get("params")
+    if isinstance(raw_params, str):
+        params_json = raw_params or "{}"
+    else:
+        params_json = json.dumps(raw_params or {})
     with _connect() as conn:
         conn.execute(
-            "INSERT INTO rules (id, symbol, rule_type, threshold, "
+            "INSERT INTO rules (id, symbol, rule_type, threshold, params, "
             "cooldown_min, enabled, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 rule["id"],
                 rule["symbol"],
                 rule["rule_type"],
                 rule.get("threshold"),
+                params_json,
                 int(rule.get("cooldown_min", 60)),
                 int(rule.get("enabled", 1)),
                 rule.get("created_at") or _now_iso(),
@@ -557,14 +672,14 @@ def list_rules(symbol: Optional[str] = None) -> List[Dict[str, Any]]:
             rows = conn.execute(
                 "SELECT * FROM rules ORDER BY created_at ASC"
             ).fetchall()
-    return [dict(r) for r in rows]
+    return [_decode_rule(r) for r in rows]
 
 
 def get_rule(rule_id: str) -> Optional[Dict[str, Any]]:
     _ensure()
     with _connect() as conn:
         row = conn.execute("SELECT * FROM rules WHERE id = ?", (rule_id,)).fetchone()
-    return dict(row) if row else None
+    return _decode_rule(row) if row else None
 
 
 def set_rule_enabled(rule_id: str, enabled: bool) -> bool:
@@ -773,6 +888,400 @@ def delete_scoring_model(model_id: str) -> bool:
         cursor = conn.execute("DELETE FROM scoring_models WHERE id = ?", (model_id,))
         conn.commit()
         return cursor.rowcount == 1
+
+
+# ── Disclosures & Convergence (Phase C) ───────────────────────────────────────
+def insert_insider_trades(rows: List[Dict[str, Any]]) -> int:
+    if not rows:
+        return 0
+    _ensure()
+    now = _now_iso()
+    inserted = 0
+    with _connect() as conn:
+        for r in rows:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO insider_trades "
+                "(id, accession_no, line_no, symbol, issuer_cik, insider_name, "
+                "role_bucket, officer_title, is_director, is_ten_pct_owner, tx_code, "
+                "is_open_market, acq_disp, shares, price, usd_value, tx_date, "
+                "filed_date, edgar_url, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    r["id"],
+                    r["accession_no"],
+                    int(r["line_no"]),
+                    r["symbol"].upper(),
+                    r["issuer_cik"],
+                    r["insider_name"],
+                    r["role_bucket"],
+                    r.get("officer_title", ""),
+                    int(bool(r.get("is_director"))),
+                    int(bool(r.get("is_ten_pct_owner"))),
+                    r["tx_code"],
+                    int(bool(r.get("is_open_market"))),
+                    r.get("acq_disp", ""),
+                    float(r["shares"]),
+                    r.get("price"),
+                    r.get("usd_value"),
+                    r["tx_date"],
+                    r["filed_date"],
+                    r.get("edgar_url", ""),
+                    r.get("created_at") or now,
+                ),
+            )
+            inserted += cur.rowcount
+        conn.commit()
+    return inserted
+
+
+def has_insider_accession(accession_no: str) -> bool:
+    _ensure()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM insider_trades WHERE accession_no = ? LIMIT 1",
+            (accession_no,),
+        ).fetchone()
+    return row is not None
+
+
+def list_insider_trades(
+    *,
+    symbol: Optional[str] = None,
+    role_bucket: Optional[str] = None,
+    tx_code: Optional[str] = None,
+    open_market_only: bool = False,
+    min_usd: Optional[float] = None,
+    since_date: Optional[str] = None,
+    limit: int = 200,
+) -> List[Dict[str, Any]]:
+    _ensure()
+    clauses: List[str] = []
+    args: List[Any] = []
+    if symbol:
+        clauses.append("symbol = ?")
+        args.append(symbol.strip().upper())
+    if role_bucket:
+        clauses.append("role_bucket = ?")
+        args.append(role_bucket)
+    if tx_code:
+        clauses.append("tx_code = ?")
+        args.append(tx_code.strip().upper())
+    if open_market_only:
+        clauses.append("is_open_market = 1")
+    if min_usd is not None:
+        clauses.append("usd_value >= ?")
+        args.append(float(min_usd))
+    if since_date:
+        clauses.append("tx_date >= ?")
+        args.append(since_date)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    sql = (
+        f"SELECT * FROM insider_trades {where} "
+        "ORDER BY tx_date DESC, filed_date DESC, line_no ASC LIMIT ?"
+    )
+    args.append(int(limit))
+    with _connect() as conn:
+        rows = conn.execute(sql, tuple(args)).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        d["is_director"] = bool(d.get("is_director"))
+        d["is_ten_pct_owner"] = bool(d.get("is_ten_pct_owner"))
+        d["is_open_market"] = bool(d.get("is_open_market"))
+        out.append(d)
+    return out
+
+
+def get_cusip_mappings(cusips: Sequence[str]) -> Dict[str, Optional[str]]:
+    clean = [str(c).strip().upper() for c in cusips if str(c).strip()]
+    if not clean:
+        return {}
+    _ensure()
+    out: Dict[str, Optional[str]] = {}
+    with _connect() as conn:
+        for i in range(0, len(clean), 500):
+            chunk = clean[i : i + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"SELECT cusip, ticker FROM cusip_ticker_cache "
+                f"WHERE cusip IN ({placeholders})",
+                tuple(chunk),
+            ).fetchall()
+            for r in rows:
+                out[r["cusip"]] = r["ticker"]
+    return out
+
+
+def upsert_cusip_mappings(rows: List[Dict[str, Any]]) -> int:
+    if not rows:
+        return 0
+    _ensure()
+    now = _now_iso()
+    with _connect() as conn:
+        for r in rows:
+            conn.execute(
+                "INSERT INTO cusip_ticker_cache "
+                "(cusip, ticker, issuer_name, source, resolved_at) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(cusip) DO UPDATE SET "
+                "ticker = excluded.ticker, "
+                "issuer_name = excluded.issuer_name, "
+                "source = excluded.source, "
+                "resolved_at = excluded.resolved_at",
+                (
+                    str(r["cusip"]).strip().upper(),
+                    r.get("ticker"),
+                    r.get("issuer_name", ""),
+                    r.get("source", "openfigi"),
+                    r.get("resolved_at") or now,
+                ),
+            )
+        conn.commit()
+    return len(rows)
+
+
+def upsert_super_investor_holdings(rows: List[Dict[str, Any]]) -> int:
+    if not rows:
+        return 0
+    _ensure()
+    with _connect() as conn:
+        for r in rows:
+            conn.execute(
+                "INSERT INTO super_investor_holdings "
+                "(id, manager_cik, manager_name, report_date, filed_date, cusip, "
+                "symbol, issuer_name, shares, value_usd, weight_pct, action, "
+                "qoq_share_change_pct, edgar_url) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(manager_cik, report_date, cusip) DO UPDATE SET "
+                "manager_name = excluded.manager_name, "
+                "filed_date = excluded.filed_date, "
+                "symbol = excluded.symbol, "
+                "issuer_name = excluded.issuer_name, "
+                "shares = excluded.shares, "
+                "value_usd = excluded.value_usd, "
+                "weight_pct = excluded.weight_pct, "
+                "action = excluded.action, "
+                "qoq_share_change_pct = excluded.qoq_share_change_pct, "
+                "edgar_url = excluded.edgar_url",
+                (
+                    r["id"],
+                    r["manager_cik"],
+                    r["manager_name"],
+                    r["report_date"],
+                    r["filed_date"],
+                    str(r["cusip"]).strip().upper(),
+                    r.get("symbol"),
+                    r.get("issuer_name", ""),
+                    float(r["shares"]),
+                    float(r["value_usd"]),
+                    float(r["weight_pct"]),
+                    r["action"],
+                    r.get("qoq_share_change_pct"),
+                    r.get("edgar_url", ""),
+                ),
+            )
+        conn.commit()
+    return len(rows)
+
+
+def list_super_investor_holdings(
+    *,
+    manager_cik: Optional[str] = None,
+    symbol: Optional[str] = None,
+    report_date: Optional[str] = None,
+    actions: Optional[Sequence[str]] = None,
+    since_filed_date: Optional[str] = None,
+    limit: int = 500,
+) -> List[Dict[str, Any]]:
+    _ensure()
+    clauses: List[str] = []
+    args: List[Any] = []
+    if manager_cik:
+        clauses.append("manager_cik = ?")
+        args.append(manager_cik)
+    if symbol:
+        clauses.append("symbol = ?")
+        args.append(symbol.strip().upper())
+    if report_date:
+        clauses.append("report_date = ?")
+        args.append(report_date)
+    if actions:
+        act_list = list(actions)
+        placeholders = ",".join("?" for _ in act_list)
+        clauses.append(f"action IN ({placeholders})")
+        args.extend(act_list)
+    if since_filed_date:
+        clauses.append("filed_date >= ?")
+        args.append(since_filed_date)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    sql = (
+        f"SELECT * FROM super_investor_holdings {where} "
+        "ORDER BY report_date DESC, weight_pct DESC LIMIT ?"
+    )
+    args.append(int(limit))
+    with _connect() as conn:
+        rows = conn.execute(sql, tuple(args)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def insert_congress_trades(rows: List[Dict[str, Any]]) -> int:
+    if not rows:
+        return 0
+    _ensure()
+    inserted = 0
+    with _connect() as conn:
+        for r in rows:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO congress_trades "
+                "(id, source, disclosure_id, symbol, member, chamber, party, owner, "
+                "tx_type, amount_range, amount_low, amount_high, tx_date, "
+                "disclosure_date, lag_days) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    r["id"],
+                    r["source"],
+                    r["disclosure_id"],
+                    r["symbol"].upper(),
+                    r["member"],
+                    r["chamber"],
+                    r.get("party", ""),
+                    r.get("owner", ""),
+                    r["tx_type"],
+                    r.get("amount_range", ""),
+                    r.get("amount_low"),
+                    r.get("amount_high"),
+                    r["tx_date"],
+                    r["disclosure_date"],
+                    r.get("lag_days"),
+                ),
+            )
+            inserted += cur.rowcount
+        conn.commit()
+    return inserted
+
+
+def list_congress_trades(
+    *,
+    symbol: Optional[str] = None,
+    tx_type: Optional[str] = None,
+    since_date: Optional[str] = None,
+    limit: int = 200,
+) -> List[Dict[str, Any]]:
+    _ensure()
+    clauses: List[str] = []
+    args: List[Any] = []
+    if symbol:
+        clauses.append("symbol = ?")
+        args.append(symbol.strip().upper())
+    if tx_type:
+        clauses.append("tx_type = ?")
+        args.append(tx_type.strip().lower())
+    if since_date:
+        clauses.append("tx_date >= ?")
+        args.append(since_date)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    sql = (
+        f"SELECT * FROM congress_trades {where} "
+        "ORDER BY disclosure_date DESC, tx_date DESC LIMIT ?"
+    )
+    args.append(int(limit))
+    with _connect() as conn:
+        rows = conn.execute(sql, tuple(args)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def upsert_convergence_signals(rows: List[Dict[str, Any]]) -> int:
+    if not rows:
+        return 0
+    _ensure()
+    with _connect() as conn:
+        for r in rows:
+            fam_json = (
+                r["families_json"]
+                if isinstance(r.get("families_json"), str)
+                else json.dumps(r.get("families") or {})
+            )
+            ev_json = (
+                r["evidence_json"]
+                if isinstance(r.get("evidence_json"), str)
+                else json.dumps(r.get("evidence") or {})
+            )
+            conn.execute(
+                "INSERT INTO convergence_signals "
+                "(id, as_of_date, symbol, score, insider_flag, super_investor_flag, "
+                "congress_flag, quant_flag, families_json, evidence_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(as_of_date, symbol) DO UPDATE SET "
+                "score = excluded.score, "
+                "insider_flag = excluded.insider_flag, "
+                "super_investor_flag = excluded.super_investor_flag, "
+                "congress_flag = excluded.congress_flag, "
+                "quant_flag = excluded.quant_flag, "
+                "families_json = excluded.families_json, "
+                "evidence_json = excluded.evidence_json",
+                (
+                    r["id"],
+                    r["as_of_date"],
+                    r["symbol"].upper(),
+                    int(r["score"]),
+                    int(bool(r.get("insider_flag"))),
+                    int(bool(r.get("super_investor_flag"))),
+                    int(bool(r.get("congress_flag"))),
+                    int(bool(r.get("quant_flag"))),
+                    fam_json,
+                    ev_json,
+                ),
+            )
+        conn.commit()
+    return len(rows)
+
+
+def list_convergence_signals(
+    *,
+    as_of_date: Optional[str] = None,
+    min_score: int = 1,
+    symbol: Optional[str] = None,
+    limit: int = 100,
+) -> List[Dict[str, Any]]:
+    _ensure()
+    with _connect() as conn:
+        target_date = as_of_date
+        if not target_date:
+            row = conn.execute(
+                "SELECT MAX(as_of_date) AS d FROM convergence_signals"
+            ).fetchone()
+            target_date = row["d"] if row else None
+        if not target_date:
+            return []
+        clauses = ["as_of_date = ?", "score >= ?"]
+        args: List[Any] = [target_date, int(min_score)]
+        if symbol:
+            clauses.append("symbol = ?")
+            args.append(symbol.strip().upper())
+        where = " AND ".join(clauses)
+        args.append(int(limit))
+        rows = conn.execute(
+            f"SELECT * FROM convergence_signals WHERE {where} "
+            "ORDER BY score DESC, symbol ASC LIMIT ?",
+            tuple(args),
+        ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        for src_k, dst_k in (
+            ("families_json", "families"),
+            ("evidence_json", "evidence"),
+        ):
+            try:
+                d[dst_k] = json.loads(d.get(src_k) or "{}")
+            except Exception:
+                d[dst_k] = {}
+        d["insider_flag"] = bool(d.get("insider_flag"))
+        d["super_investor_flag"] = bool(d.get("super_investor_flag"))
+        d["congress_flag"] = bool(d.get("congress_flag"))
+        d["quant_flag"] = bool(d.get("quant_flag"))
+        out.append(d)
+    return out
 
 
 try:

@@ -10,6 +10,12 @@ from datetime import date
 from typing import List, Optional
 
 from ..config.settings import settings
+from .disclosures.pipeline import (
+    run_13f_sync,
+    run_congress_sync,
+    run_convergence_job,
+    run_form4_poll,
+)
 from .prices import backfill_prices
 from .sec_facts import backfill_facts
 from .snapshot import build_snapshot, get_latest_snapshot_meta
@@ -46,6 +52,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_snap.add_argument("--no-liquidity-gate", action="store_true")
 
     sub.add_parser("status", help="Show current quant snapshot metadata")
+
+    p_f4 = sub.add_parser("poll-form4", help="Poll EDGAR Form 4 insider filings")
+    p_f4.add_argument("--limit", type=int, default=100)
+
+    p_13f = sub.add_parser("sync-13f", help="Sync curated 13F super investor holdings")
+    p_13f.add_argument("--quarters", type=int, default=2)
+
+    p_cong = sub.add_parser("sync-congress", help="Sync provider-gated Congress trades")
+    p_cong.add_argument("--limit", type=int, default=200)
+
+    p_conv = sub.add_parser(
+        "compute-convergence", help="Compute 60d convergence scores"
+    )
+    p_conv.add_argument("--date", type=str, default=None, help="YYYY-MM-DD")
 
     args = parser.parse_args(argv)
 
@@ -88,6 +108,24 @@ def main(argv: Optional[List[str]] = None) -> int:
                 },
                 indent=2,
             )
+        )
+        return 0
+
+    if args.command == "poll-form4":
+        print(json.dumps(run_form4_poll(limit=args.limit), indent=2))
+        return 0
+
+    if args.command == "sync-13f":
+        print(json.dumps(run_13f_sync(quarters=args.quarters), indent=2))
+        return 0
+
+    if args.command == "sync-congress":
+        print(json.dumps(run_congress_sync(limit=args.limit), indent=2))
+        return 0
+
+    if args.command == "compute-convergence":
+        print(
+            json.dumps(run_convergence_job(as_of_date=_parse_date(args.date)), indent=2)
         )
         return 0
 

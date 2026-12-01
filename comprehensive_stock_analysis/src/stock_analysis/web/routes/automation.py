@@ -65,6 +65,7 @@ def create_rule(req: RuleCreateRequest) -> dict:
         symbol=req.symbol,
         rule_type=req.rule_type,
         threshold=req.threshold,
+        params=req.params,
         cooldown_min=req.cooldown_min,
     )
 
