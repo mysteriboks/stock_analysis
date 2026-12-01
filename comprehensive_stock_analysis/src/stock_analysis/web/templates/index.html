@@ -27,6 +27,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-6"/></svg>
           New Analysis
         </a>
+        <a href="#/screener" data-nav="screener" class="sb-link">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          Screener
+        </a>
         <a href="#/history" data-nav="history" class="sb-link">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
           History
@@ -205,6 +209,164 @@
           </div>
         </section>
 
+        <!-- Screener -->
+        <section id="view-screener" class="view">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Quantitative Screener</h1>
+              <p class="page-sub" id="screener-meta">Multi-factor cross-sectional ranking across tracked equities.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button id="screener-weights-toggle" type="button" class="btn btn-secondary btn-sm">Factors &amp; Columns</button>
+              <button id="screener-compare-toggle" type="button" class="btn btn-secondary btn-sm">Compare Mode</button>
+            </div>
+          </div>
+
+          <div id="screener-no-snapshot" class="panel hidden">
+            <h3>No quantitative snapshot available yet</h3>
+            <p class="panel-sub">Build a local snapshot first from <code>comprehensive_stock_analysis/</code> to score equities:</p>
+            <pre class="screener-cli-hint">python -m stock_analysis.quant build-universe
+python -m stock_analysis.quant backfill-facts
+python -m stock_analysis.quant backfill-prices
+python -m stock_analysis.quant build-snapshot</pre>
+          </div>
+
+          <div id="screener-shell">
+            <div class="panel screener-controls">
+              <div class="screener-row">
+                <div class="field">
+                  <label for="screener-preset">Preset Methodology</label>
+                  <select id="screener-preset"></select>
+                </div>
+                <div class="field">
+                  <label for="screener-saved">Saved Models</label>
+                  <select id="screener-saved"><option value="">— None —</option></select>
+                </div>
+                <div class="field">
+                  <label for="screener-method">Normalization</label>
+                  <select id="screener-method">
+                    <option value="weighted_percentile">Weighted Percentile (0–100)</option>
+                    <option value="zscore">Winsorized Z-Score</option>
+                    <option value="geometric_mean">Geometric Mean</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="screener-missing">Missing Data</label>
+                  <select id="screener-missing">
+                    <option value="renormalize">Renormalize weights</option>
+                    <option value="exclude">Exclude incomplete</option>
+                  </select>
+                </div>
+                <label class="check screener-check">
+                  <input id="screener-sector-neutral" type="checkbox" />
+                  <span>Sector neutral (2-digit SIC)</span>
+                </label>
+                <div class="screener-model-actions">
+                  <button id="screener-save" type="button" class="btn btn-secondary btn-sm">Save Model</button>
+                  <button id="screener-delete" type="button" class="btn btn-ghost btn-sm btn-danger" disabled>Delete</button>
+                  <button id="screener-reset" type="button" class="btn btn-ghost btn-sm">Reset</button>
+                </div>
+              </div>
+
+              <div class="screener-filter-bar">
+                <div class="field">
+                  <label for="screener-index">Index</label>
+                  <select id="screener-index">
+                    <option value="">All Indices</option>
+                    <option value="SP500">S&amp;P 500</option>
+                    <option value="NDX">Nasdaq-100</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="screener-min-mcap">Min Mkt Cap ($B)</label>
+                  <input id="screener-min-mcap" type="number" min="0" step="1" placeholder="e.g. 10" />
+                </div>
+                <div class="field">
+                  <label for="screener-filter-metric">Metric Filter</label>
+                  <select id="screener-filter-metric"></select>
+                </div>
+                <div class="field screener-op-field">
+                  <label for="screener-filter-op">Op</label>
+                  <select id="screener-filter-op">
+                    <option value="gte">&gt;=</option>
+                    <option value="lte">&lt;=</option>
+                    <option value="gt">&gt;</option>
+                    <option value="lt">&lt;</option>
+                    <option value="eq">=</option>
+                  </select>
+                </div>
+                <div class="field screener-val-field">
+                  <label for="screener-filter-val">Threshold</label>
+                  <input id="screener-filter-val" type="number" step="any" placeholder="Value" />
+                </div>
+                <button id="screener-filter-add" type="button" class="btn btn-secondary btn-sm">Add Filter</button>
+                <div class="field screener-search-field">
+                  <label for="screener-search">Search</label>
+                  <input id="screener-search" type="search" placeholder="Ticker or company…" />
+                </div>
+              </div>
+              <div id="screener-filter-chips" class="screener-chips"></div>
+            </div>
+
+            <div id="screener-weights-panel" class="panel hidden" style="margin-top:14px">
+              <div class="screener-weights-head">
+                <div>
+                  <h3>Factor Weights &amp; Visible Columns</h3>
+                  <p class="panel-sub">Weights auto-normalize to 100%. Adjust sliders or toggle Higher/Lower is better.</p>
+                </div>
+                <div class="screener-add-factor-wrap">
+                  <select id="screener-add-factor"></select>
+                  <button id="screener-add-factor-btn" type="button" class="btn btn-secondary btn-sm">Add Factor</button>
+                </div>
+              </div>
+              <div id="screener-weights-list" class="screener-weights-list"></div>
+              <div class="screener-cols-section">
+                <div class="screener-cols-label">Additional metric columns</div>
+                <div id="screener-col-picker" class="screener-col-picker"></div>
+              </div>
+            </div>
+
+            <div id="screener-compare-bar" class="panel hidden" style="margin-top:14px">
+              <div class="screener-row">
+                <div class="field">
+                  <label for="screener-compare-a">Model A</label>
+                  <select id="screener-compare-a"></select>
+                </div>
+                <div class="field">
+                  <label for="screener-compare-b">Model B</label>
+                  <select id="screener-compare-b"></select>
+                </div>
+                <div id="screener-compare-stats" class="screener-compare-stats"></div>
+              </div>
+            </div>
+
+            <div id="screener-workspace" class="screener-workspace">
+              <div id="screener-table-card" class="card table-card screener-table-card">
+                <div id="screener-table-wrap" class="screener-table-wrap">
+                  <table class="peers screener-table">
+                    <thead id="screener-table-head"></thead>
+                    <tbody id="screener-table-body"></tbody>
+                  </table>
+                </div>
+                <div id="screener-empty" class="empty-state hidden">No equities match your current filters.</div>
+              </div>
+
+              <aside id="screener-audit-drawer" class="panel audit-drawer hidden">
+                <div class="audit-drawer-head">
+                  <div>
+                    <h3 id="audit-drawer-title">Score Audit</h3>
+                    <p id="audit-drawer-sub" class="panel-sub"></p>
+                  </div>
+                  <button id="audit-drawer-close" type="button" class="btn btn-ghost btn-sm" aria-label="Close audit">✕</button>
+                </div>
+                <div id="audit-drawer-body"></div>
+              </aside>
+            </div>
+
+            <p class="screener-disclaimer muted">Research and analytical scoring only — not investment advice.</p>
+          </div>
+        </section>
+
         <!-- History -->
         <section id="view-history" class="view">
           <div class="page-head">
@@ -296,6 +458,7 @@
           </div>
 
           <div id="portfolio-dashboard"></div>
+          <div id="portfolio-xray" class="hidden" style="margin-top:20px"></div>
           <div id="portfolio-empty" class="empty-state hidden">No open positions yet. Add a transaction below to get started.</div>
 
           <div class="panel" style="margin-top:24px">

@@ -270,7 +270,7 @@ class TestRecommendationFallbackToGlobalModel:
 
         attempts = {"n": 0}
 
-        def _run_crew_spy(agents_list, tasks_list, inputs, log_suffix=""):
+        def _run_crew_spy(agents_list, tasks_list, inputs, log_suffix="", category=None):
             attempts["n"] += 1
             if attempts["n"] == 1:
                 raise RuntimeError("'NoneType' object is not subscriptable")
@@ -1006,10 +1006,15 @@ class TestStageFailureDegradesRun:
         monkeypatch.setattr(flow, "_make_agent", lambda cls: object())
         monkeypatch.setattr(fc, "Task", lambda **kw: kw)
 
-        def _fake_run_crew(agents, tasks, inputs, log_suffix=""):
+        def _fake_run_crew(agents, tasks, inputs, log_suffix="", category=None):
             if log_suffix == "risk":
                 raise RuntimeError("LLM provider unavailable")
-            return f"{log_suffix} analysis text"
+            # Long enough with a markdown section to pass _stage_problem's
+            # stub/truncation checks; ends with sentence punctuation.
+            return (
+                f"{log_suffix} analysis text\n\n## Findings\n"
+                + "Detailed prose. " * 20
+            )
 
         monkeypatch.setattr(fc, "_run_crew", _fake_run_crew)
 
@@ -1020,7 +1025,7 @@ class TestStageFailureDegradesRun:
         flow._run_stages(stages)
 
         # The surviving stage still lands in state and on disk.
-        assert flow.state.sentiment == {"result": "sentiment analysis text"}
+        assert flow.state.sentiment["result"].startswith("sentiment analysis text")
         assert flow.state.risk == {}
         assert flow.state.errors == []
         assert any(

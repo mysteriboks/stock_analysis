@@ -1,0 +1,233 @@
+# 9 Preset Multi-Factor Scoring Methodologies (Phase B)
+# All metric_id values are validated against config/metrics.yaml (+ forensic scores).
+
+presets:
+  weighted_ranking:
+    name: Weighted Ranking
+    description: Balanced multi-factor percentile ranking across value, quality, growth, health, and momentum.
+    method: weighted_percentile
+    missing_policy: renormalize
+    sector_neutral: false
+    exclude_sics: []
+    factors:
+      - metric_id: pe_ratio
+        weight: 0.15
+        direction: lower
+      - metric_id: ev_to_ebitda
+        weight: 0.10
+        direction: lower
+      - metric_id: fcf_yield
+        weight: 0.15
+        direction: higher
+      - metric_id: roic
+        weight: 0.15
+        direction: higher
+      - metric_id: operating_margin
+        weight: 0.10
+        direction: higher
+      - metric_id: revenue_growth_1y
+        weight: 0.15
+        direction: higher
+      - metric_id: debt_to_equity
+        weight: 0.10
+        direction: lower
+      - metric_id: momentum_12m_1m
+        weight: 0.10
+        direction: higher
+
+  zscore_composite:
+    name: Z-Score Composite
+    description: Cross-sectional +/-3 sigma winsorized Z-score composite across core quality, value, and trend metrics.
+    method: zscore
+    missing_policy: renormalize
+    sector_neutral: false
+    exclude_sics: []
+    factors:
+      - metric_id: earnings_yield
+        weight: 0.15
+        direction: higher
+      - metric_id: fcf_yield
+        weight: 0.15
+        direction: higher
+      - metric_id: roe
+        weight: 0.15
+        direction: higher
+      - metric_id: roic
+        weight: 0.15
+        direction: higher
+      - metric_id: net_margin
+        weight: 0.10
+        direction: higher
+      - metric_id: revenue_growth_1y
+        weight: 0.10
+        direction: higher
+      - metric_id: current_ratio
+        weight: 0.10
+        direction: higher
+      - metric_id: return_6m
+        weight: 0.10
+        direction: higher
+
+  balanced_geometric:
+    name: Balanced Geometric Mean
+    description: Geometric mean ("no weak link") penalizing any single weak factor across fundamentals and momentum.
+    method: geometric_mean
+    missing_policy: renormalize
+    sector_neutral: false
+    exclude_sics: []
+    factors:
+      - metric_id: fcf_yield
+        weight: 0.20
+        direction: higher
+      - metric_id: ev_to_ebitda
+        weight: 0.15
+        direction: lower
+      - metric_id: roic
+        weight: 0.20
+        direction: higher
+      - metric_id: operating_margin
+        weight: 0.15
+        direction: higher
+      - metric_id: revenue_growth_1y
+        weight: 0.10
+        direction: higher
+      - metric_id: debt_to_equity
+        weight: 0.10
+        direction: lower
+      - metric_id: return_6m
+        weight: 0.10
+        direction: higher
+
+  magic_formula:
+    name: Joel Greenblatt Magic Formula
+    description: Equal-weight Acquirer's Yield (EBIT/EV) and Return on Invested Capital, excluding financials and utilities.
+    method: weighted_percentile
+    missing_policy: exclude
+    sector_neutral: false
+    exclude_sics: ["6000-6999", "4900-4999"]
+    factors:
+      - metric_id: ebit_ev_yield
+        weight: 0.50
+        direction: higher
+      - metric_id: roic
+        weight: 0.50
+        direction: higher
+
+  piotroski:
+    name: Piotroski F-Score
+    description: Accounting strength (Piotroski 0-9 F-Score) paired with free cash flow yield and ROA tie-breakers.
+    method: weighted_percentile
+    missing_policy: renormalize
+    sector_neutral: false
+    exclude_sics: []
+    factors:
+      - metric_id: piotroski_f
+        weight: 0.70
+        direction: higher
+      - metric_id: fcf_yield
+        weight: 0.15
+        direction: higher
+      - metric_id: roa
+        weight: 0.15
+        direction: higher
+
+  income_dividends:
+    name: Income & Dividends
+    description: Sustainable dividend yield backed by conservative FCF/earnings payout ratios and shareholder yield.
+    method: weighted_percentile
+    missing_policy: renormalize
+    sector_neutral: false
+    exclude_sics: []
+    factors:
+      - metric_id: dividend_yield
+        weight: 0.30
+        direction: higher
+      - metric_id: fcf_payout_ratio
+        weight: 0.20
+        direction: lower
+      - metric_id: dividend_payout_ratio
+        weight: 0.15
+        direction: lower
+      - metric_id: fcf_yield
+        weight: 0.20
+        direction: higher
+      - metric_id: shareholder_yield
+        weight: 0.15
+        direction: higher
+
+  low_volatility:
+    name: Low Volatility
+    description: Defensive equity model emphasizing low trailing volatility, shallow drawdowns, and low leverage.
+    method: weighted_percentile
+    missing_policy: renormalize
+    sector_neutral: false
+    exclude_sics: []
+    factors:
+      - metric_id: volatility_1y
+        weight: 0.30
+        direction: lower
+      - metric_id: volatility_60d
+        weight: 0.20
+        direction: lower
+      - metric_id: max_drawdown_1y
+        weight: 0.20
+        direction: higher
+      - metric_id: atr_pct_14
+        weight: 0.15
+        direction: lower
+      - metric_id: debt_to_equity
+        weight: 0.15
+        direction: lower
+
+  garp:
+    name: GARP (Peter Lynch)
+    description: Growth at a Reasonable Price combining low PEG, EPS/revenue growth, ROE, and conservative leverage.
+    method: weighted_percentile
+    missing_policy: renormalize
+    sector_neutral: false
+    exclude_sics: []
+    factors:
+      - metric_id: peg_ratio
+        weight: 0.30
+        direction: lower
+      - metric_id: eps_growth_1y
+        weight: 0.20
+        direction: higher
+      - metric_id: revenue_growth_1y
+        weight: 0.20
+        direction: higher
+      - metric_id: roe
+        weight: 0.15
+        direction: higher
+      - metric_id: debt_to_equity
+        weight: 0.15
+        direction: lower
+
+  trending_value:
+    name: Trending Value (O'Shaughnessy)
+    description: "Two-stage value-momentum screen: top decile on a 6-factor value composite ranked by 6-month momentum."
+    method: weighted_percentile
+    missing_policy: renormalize
+    sector_neutral: false
+    exclude_sics: []
+    two_stage_top_pct: 0.10
+    second_stage_metric: return_6m
+    factors:
+      - metric_id: pe_ratio
+        weight: 0.1667
+        direction: lower
+      - metric_id: pb_ratio
+        weight: 0.1667
+        direction: lower
+      - metric_id: ps_ratio
+        weight: 0.1667
+        direction: lower
+      - metric_id: ev_to_ebitda
+        weight: 0.1667
+        direction: lower
+      - metric_id: fcf_yield
+        weight: 0.1666
+        direction: higher
+      - metric_id: shareholder_yield
+        weight: 0.1666
+        direction: higher

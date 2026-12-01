@@ -88,6 +88,7 @@ def test_openrouter_model_ids_get_the_openrouter_prefix(monkeypatch):
     monkeypatch.setattr(base_agent, "_with_llm_param_fallbacks", lambda llm: llm)
     monkeypatch.setattr(base_agent, "_with_budget", lambda llm: llm)
     agent = object.__new__(base_agent.BaseAgent)
+    agent.agent_name = "test_agent"
     agent._resolved = {
         "provider": "openrouter",
         "model": "z.ai/glm-5.3.flash",

@@ -439,3 +439,99 @@ tr.wl-row.clickable:hover { background: var(--surface-2); }
   .topbar-mobile .sb-name { font-size: 15px; color: var(--text); }
   .content { padding: 20px 16px 64px; }
 }
+
+/* ── Quantitative Screener & Portfolio Factor X-Ray ────────────────────── */
+.btn-xs { height: 28px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
+.screener-cli-hint {
+  margin: 12px 0 0; padding: 12px 14px; border-radius: var(--r-sm);
+  background: var(--inset); border: 1px solid var(--border);
+  font-size: 12.5px; overflow-x: auto; color: var(--text-2);
+}
+.screener-controls { display: flex; flex-direction: column; gap: 14px; }
+.screener-row {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px 14px; align-items: end;
+}
+.screener-check { grid-column: auto; padding-bottom: 10px; }
+.screener-model-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.screener-filter-bar {
+  display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: end;
+  padding-top: 12px; border-top: 1px solid var(--border);
+}
+.screener-filter-bar .field { min-width: 125px; flex: 1 1 135px; }
+.screener-filter-bar .screener-op-field { flex: 0 0 82px; min-width: 82px; }
+.screener-filter-bar .screener-val-field { flex: 0 0 110px; min-width: 110px; }
+.screener-filter-bar .screener-search-field { flex: 1.4 1 180px; }
+.screener-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.screener-chips:empty { display: none; }
+
+.screener-weights-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.screener-add-factor-wrap { display: flex; gap: 8px; align-items: center; }
+.screener-add-factor-wrap select { min-width: 210px; }
+.screener-weights-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px 14px; margin-top: 14px;
+}
+.sw-item {
+  background: var(--inset); border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: 9px 11px; display: flex; flex-direction: column; gap: 6px;
+}
+.sw-top { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; }
+.sw-pct { color: var(--accent); font-weight: 700; }
+.sw-controls { display: flex; align-items: center; gap: 6px; }
+.sw-controls input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+.screener-cols-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.screener-cols-label { font-size: 11.5px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; }
+.screener-col-picker { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.screener-col-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.screener-col-chip input { accent-color: var(--accent); }
+.screener-compare-stats { font-size: 13px; color: var(--text-2); font-weight: 600; align-self: center; }
+
+.screener-workspace { display: flex; gap: 16px; align-items: flex-start; margin-top: 16px; }
+.screener-table-card { flex: 1 1 auto; min-width: 0; margin-top: 0; }
+.screener-table-wrap { max-height: 580px; overflow: auto; }
+.screener-table thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+.screener-table td, .screener-table th { white-space: nowrap; }
+.screener-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; text-align: left !important; }
+.screener-table tr.is-selected { background: var(--accent-soft); }
+.score-pill {
+  background: var(--accent-soft); color: var(--accent-ink); border: 1px solid transparent;
+  border-radius: 99px; padding: 3px 10px; font-weight: 700; font-size: 12.5px;
+  cursor: pointer; font-family: var(--font);
+}
+.score-pill:hover { border-color: var(--accent); }
+
+.audit-drawer {
+  flex: 0 0 380px; width: 380px; position: sticky; top: 18px;
+  max-height: calc(100vh - 36px); overflow-y: auto;
+}
+.audit-drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.audit-summary-row {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
+  gap: 8px; margin-top: 12px;
+}
+.audit-stat { background: var(--inset); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 8px 9px; }
+.audit-stat .k { font-size: 10.5px; text-transform: uppercase; color: var(--text-3); font-weight: 600; }
+.audit-stat .v { font-size: 14.5px; font-weight: 700; margin-top: 2px; }
+.audit-metric-lbl { font-weight: 600; font-size: 12px; }
+table.audit-table th, table.audit-table td { padding: 7px 6px; font-size: 12px; }
+.screener-disclaimer { font-size: 12px; margin-top: 12px; text-align: right; }
+
+/* ── Portfolio Factor X-Ray ────────────────────────────────────────────── */
+.xray-tilts { display: flex; flex-direction: column; gap: 9px; }
+.xray-tilt-row { display: grid; grid-template-columns: 130px 1fr 110px; align-items: center; gap: 12px; font-size: 12.5px; }
+.xray-cat { text-transform: capitalize; color: var(--text-2); font-weight: 600; }
+.xray-bar-track {
+  position: relative; height: 9px; border-radius: 99px;
+  background: var(--surface-2); overflow: hidden;
+}
+.xray-bar-mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1.5px; background: var(--border-strong); z-index: 2; }
+.xray-bar-fill { height: 100%; border-radius: 99px; transition: width .25s ease; }
+.xray-bar-fill.is-pos { background: var(--pos); }
+.xray-bar-fill.is-neg { background: var(--warn); }
+.xray-val { text-align: right; font-weight: 600; }
+
+@media (max-width: 1020px) {
+  .screener-workspace { flex-direction: column; }
+  .audit-drawer { width: 100%; flex: none; position: static; max-height: none; }
+}

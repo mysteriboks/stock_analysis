@@ -135,6 +135,17 @@ and restatement leakage. The nightly pipeline (`_internal_quant_snapshot`) runs 
 `web/scheduler.py` outside `JobManager`, makes zero LLM calls, and publishes `snapshots/latest.json`
 atomically only when all data-quality gates pass.
 
+### 7. Multi-Factor Scoring Engine & Screener (`quant/scoring/`)
+
+A pure vectorized scoring layer in `src/stock_analysis/quant/scoring/` ranks the latest
+snapshot across 9 preset models (`config/scoring_presets.yaml`) or custom user models stored in
+SQLite `scoring_models`, always enforcing filter-before-normalization, configurable
+missing-data handling (`renormalize` vs. `exclude`), optional 2-digit SIC sector-neutral
+scoring, full per-factor auditability (`audit_symbol()`), and side-by-side model comparison
+(`compare_models()`). It powers the interactive `#/screener` SPA view, Portfolio Factor X-Ray
+(`/api/portfolio/xray`), and deterministic `{quant_data}` side-channel injection into CrewAI's
+`fundamental` and `risk` prompts (`prompt_context.py`).
+
 ## Data Flow (single analysis)
 
 ```

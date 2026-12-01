@@ -150,6 +150,18 @@ CREATE TABLE IF NOT EXISTS transactions (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_transactions_symbol ON transactions(symbol);
+CREATE TABLE IF NOT EXISTS scoring_models (
+    id             TEXT PRIMARY KEY,
+    name           TEXT NOT NULL UNIQUE,
+    description    TEXT DEFAULT '',
+    method         TEXT NOT NULL,
+    sector_neutral INTEGER NOT NULL DEFAULT 0,
+    missing_policy TEXT NOT NULL DEFAULT 'renormalize',
+    factors_json   TEXT NOT NULL,
+    filters_json   TEXT NOT NULL DEFAULT '[]',
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
 """
 
 
@@ -654,6 +666,111 @@ def delete_transaction(tx_id: int) -> bool:
     _ensure()
     with _connect() as conn:
         cursor = conn.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
+        conn.commit()
+        return cursor.rowcount == 1
+
+
+# ── Custom scoring models (Phase B) ──────────────────────────────────────────
+def list_scoring_models() -> List[Dict[str, Any]]:
+    _ensure()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM scoring_models ORDER BY updated_at DESC, name ASC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_scoring_model(model_id: str) -> Optional[Dict[str, Any]]:
+    _ensure()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM scoring_models WHERE id = ?", (model_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def create_scoring_model(row: Dict[str, Any]) -> Dict[str, Any]:
+    _ensure()
+    now = _now_iso()
+    record = {
+        "id": row["id"],
+        "name": row["name"],
+        "description": row.get("description", ""),
+        "method": row["method"],
+        "sector_neutral": int(bool(row.get("sector_neutral", False))),
+        "missing_policy": row.get("missing_policy", "renormalize"),
+        "factors_json": row["factors_json"],
+        "filters_json": row.get("filters_json", "[]"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO scoring_models "
+            "(id, name, description, method, sector_neutral, missing_policy, "
+            " factors_json, filters_json, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                record["id"],
+                record["name"],
+                record["description"],
+                record["method"],
+                record["sector_neutral"],
+                record["missing_policy"],
+                record["factors_json"],
+                record["filters_json"],
+                record["created_at"],
+                record["updated_at"],
+            ),
+        )
+        conn.commit()
+    return record
+
+
+def update_scoring_model(
+    model_id: str, updates: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    _ensure()
+    existing = get_scoring_model(model_id)
+    if existing is None:
+        return None
+    merged = {
+        "name": updates.get("name", existing["name"]),
+        "description": updates.get("description", existing["description"]),
+        "method": updates.get("method", existing["method"]),
+        "sector_neutral": int(
+            bool(updates.get("sector_neutral", existing["sector_neutral"]))
+        ),
+        "missing_policy": updates.get("missing_policy", existing["missing_policy"]),
+        "factors_json": updates.get("factors_json", existing["factors_json"]),
+        "filters_json": updates.get("filters_json", existing["filters_json"]),
+        "updated_at": _now_iso(),
+    }
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE scoring_models SET name = ?, description = ?, method = ?, "
+            "sector_neutral = ?, missing_policy = ?, factors_json = ?, "
+            "filters_json = ?, updated_at = ? WHERE id = ?",
+            (
+                merged["name"],
+                merged["description"],
+                merged["method"],
+                merged["sector_neutral"],
+                merged["missing_policy"],
+                merged["factors_json"],
+                merged["filters_json"],
+                merged["updated_at"],
+                model_id,
+            ),
+        )
+        conn.commit()
+    return get_scoring_model(model_id)
+
+
+def delete_scoring_model(model_id: str) -> bool:
+    _ensure()
+    with _connect() as conn:
+        cursor = conn.execute("DELETE FROM scoring_models WHERE id = ?", (model_id,))
         conn.commit()
         return cursor.rowcount == 1
 

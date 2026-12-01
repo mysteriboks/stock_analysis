@@ -118,7 +118,7 @@ A local single-user interface in `src/stock_analysis/web/` — FastAPI backend +
 
 #### Persistence
 
-`web/db.py` is a **SQLite** store at `data/app.db` (WAL mode, `busy_timeout=5000`) — tables: `watchlist`, `jobs`, `rec_history`, `alerts_log`, `settings_kv`, `schedules`, `rules`, `transactions`. It is the source of truth; in-memory structures are derived. On startup the FastAPI `lifespan` hook runs `manager.recover()` (resumes jobs still queued when the process last stopped, marks orphaned `running` rows) and a best-effort `backfill_rec_history()` (idempotent; never blocks startup), then `scheduler.start()` / `scheduler.stop()` on shutdown.
+`web/db.py` is a **SQLite** store at `data/app.db` (WAL mode, `busy_timeout=5000`) — tables: `watchlist`, `jobs`, `rec_history`, `alerts_log`, `settings_kv`, `schedules`, `rules`, `transactions`, `scoring_models`. It is the source of truth; in-memory structures are derived. On startup the FastAPI `lifespan` hook runs `manager.recover()` (resumes jobs still queued when the process last stopped, marks orphaned `running` rows) and a best-effort `backfill_rec_history()` (idempotent; never blocks startup), then `scheduler.start()` / `scheduler.stop()` on shutdown.
 
 #### Portfolio
 
@@ -126,8 +126,17 @@ A local single-user interface in `src/stock_analysis/web/` — FastAPI backend +
 
 - **Transactions are the source of truth**: `compute_positions()` re-derives open qty / avg cost / realized P&L (FIFO) from the full transaction list every time; positions are never stored.
 - `parse_transactions_csv()` handles broker-export import; `build_value_series()` reconstructs historical value from transaction step-functions × daily closes; `compute_benchmark_comparison()` gives alpha/beta/Sharpe vs. a benchmark (e.g. SPY).
-- Routes: CRUD on `/api/portfolio/transactions` (+ `/import`), `/api/portfolio/positions`, `/api/portfolio/dashboard` (live-priced positions, totals, value/benchmark series) — rendered by `static/js/portfolio.js`.
+- Routes: CRUD on `/api/portfolio/transactions` (+ `/import`), `/api/portfolio/positions`, `/api/portfolio/dashboard` (live-priced positions, totals, value/benchmark series), and `POST /api/portfolio/xray` (holdings-weighted factor X-Ray + category tilts vs. universe median) — rendered by `static/js/portfolio.js`.
 - `PortfolioAnalysisTool.analyze` now defaults to **holdings-derived weights** (`_holdings_weights`) rather than the optimizer when every requested symbol is an open position.
+
+#### Quantitative Screener (`#/screener`)
+
+`web/routes/screener.py` + `static/js/screener.js` expose the multi-factor screener over the latest daily Parquet snapshot:
+
+- `GET /api/quant/status`, `GET /api/screener/metrics`, `GET /api/screener/presets`
+- `POST /api/screener/score`, `POST /api/screener/score/{symbol}/audit`, `POST /api/screener/compare`
+- CRUD on `/api/screener/models` persisted in `scoring_models` (all metric IDs validated against `config/metrics.yaml`).
+- Windowed virtual table in vanilla JS (`screener.js`), 150 ms debounced weight sliders, right-hand Score Audit Drawer, Compare Mode, and `+ Watch` / `Analyze` quick actions.
 
 #### Automation
 
@@ -174,6 +183,7 @@ A non-CrewAI library under `src/stock_analysis/quant/` maintains a local Parquet
 - `prices.py` — chunked `yfinance` default (plus `PolygonProvider.get_grouped_daily` when keyed) writing yearly `prices/year=<YYYY>.parquet` partitions and `corp_actions.parquet`.
 - `metrics.py` / `forensics.py` — computes 107 metrics across 8 categories (`config/metrics.yaml`) plus auditable Piotroski F-Score, Altman Z-Score, and Beneish M-Score.
 - `quality.py` / `snapshot.py` / `pipeline.py` — validates daily snapshots and atomically updates `snapshots/latest.json` + `quant.duckdb` views only on gate pass (preserving prior `latest.json` and logging to `alerts_log` on failure). Scheduled nightly via `web/scheduler.py` (`_internal_quant_snapshot`, zero LLM calls) and surfaced on reports/Overview via `get_symbol_snapshot()`.
+- `scoring/` (`schemas.py`, `normalize.py`, `presets.py`, `engine.py`, `prompt_context.py`) — pure NumPy/pandas multi-factor scoring engine supporting all 9 presets (`config/scoring_presets.yaml`), mid-rank percentiles, ±3σ winsorized Z-scores, 2-digit SIC sector-neutral normalization, strict filter-before-normalization, missing-data policies (`renormalize` / `exclude`), per-metric `audit_symbol()` breakdown, `compare_models()`, and CrewAI `{quant_data}` injection via `build_quant_prompt_block()`.
 
 Output paths are **anchored to the project root** (`settings.PROJECT_ROOT`): `REPORT_OUTPUT_DIR`, `DATA_OUTPUT_DIR`, `QUANT_DATA_DIR`, and `CREW_LOG_FILE` resolve relative values against the project directory regardless of cwd.
 

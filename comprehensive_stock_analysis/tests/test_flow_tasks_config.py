@@ -31,6 +31,7 @@ _KNOWN_INPUTS = {
     "fy_financial_facts_data",  # verified FY-basis operating margins
     "positioning_data",  # verified short interest / analyst mix / targets
     "shareholder_returns_data",  # any depth, when FMP_API_KEY is configured
+    "quant_data",  # cross-sectional quant rankings + forensics + universe medians
     "analyses_summary",  # passed by synthesize_recommendation / generate_report
     "historical_context",  # passed by synthesize_recommendation from past rec_history
     "analysis_key",  # passed per stage by _run_stages

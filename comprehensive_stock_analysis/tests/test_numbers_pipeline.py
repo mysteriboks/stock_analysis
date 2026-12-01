@@ -218,15 +218,22 @@ class TestCategoryTier:
 
         llm_cfg = config_loader.load_llm_config()
         llm_cfg.categories.setdefault("quantitative", {})["model"] = "cat-model"
+        # The shipped config gives every agent a per-agent entry; remove it so
+        # the category tier is actually reachable for this assertion.
+        saved_agent_cfg = llm_cfg.agents.pop("risk_analyst", None)
         try:
             resolved = BaseAgent("risk_analyst").get_resolved_llm_config()
             assert resolved["model"] == "cat-model"
-            llm_cfg.agents.setdefault("risk_analyst", {})["model"] = "agent-model"
+            llm_cfg.agents["risk_analyst"] = {"model": "agent-model"}
             assert (
                 BaseAgent("risk_analyst").get_resolved_llm_config()["model"]
                 == "agent-model"
             )
         finally:
+            if saved_agent_cfg is not None:
+                llm_cfg.agents["risk_analyst"] = saved_agent_cfg
+            else:
+                llm_cfg.agents.pop("risk_analyst", None)
             config_loader.reload_configs()
 
 
