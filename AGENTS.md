@@ -118,7 +118,7 @@ A local single-user interface in `src/stock_analysis/web/` — FastAPI backend +
 
 #### Persistence
 
-`web/db.py` is a **SQLite** store at `data/app.db` (WAL mode, `busy_timeout=5000`) — tables: `watchlist`, `jobs`, `rec_history`, `alerts_log`, `settings_kv`, `schedules`, `rules`, `transactions`, `scoring_models`, `insider_trades`, `cusip_ticker_cache`, `super_investor_holdings`, `congress_trades`, `convergence_signals`. It is the source of truth; in-memory structures are derived. On startup the FastAPI `lifespan` hook runs `manager.recover()` (resumes jobs still queued when the process last stopped, marks orphaned `running` rows) and a best-effort `backfill_rec_history()` (idempotent; never blocks startup), then `scheduler.start()` / `scheduler.stop()` on shutdown.
+`web/db.py` is a **SQLite** store at `data/app.db` (WAL mode, `busy_timeout=5000`) — tables: `watchlist`, `jobs`, `rec_history`, `alerts_log`, `settings_kv`, `schedules`, `rules`, `transactions`, `scoring_models`, `insider_trades`, `cusip_ticker_cache`, `super_investor_holdings`, `congress_trades`, `convergence_signals`, `backtest_runs`. It is the source of truth; in-memory structures are derived. On startup the FastAPI `lifespan` hook runs `manager.recover()` (resumes jobs still queued when the process last stopped, marks orphaned `running` rows) and a best-effort `backfill_rec_history()` (idempotent; never blocks startup), then `scheduler.start()` / `scheduler.stop()` on shutdown.
 
 #### Portfolio
 
@@ -144,6 +144,13 @@ A local single-user interface in `src/stock_analysis/web/` — FastAPI backend +
 
 - `GET /api/disclosures/insiders`, `GET /api/disclosures/super-investors`, `GET /api/disclosures/super-investors/{cik}`, `GET /api/disclosures/congress` (`available: false` when keyless), `GET /api/disclosures/convergence`, and `GET /api/disclosures/{symbol}/timeline`.
 - `priceChart.js` + `dashboard.js` render toggleable Insider Buy/Sell and Congress scatter overlays on single-stock Overview charts.
+
+#### Backtester (`#/backtest`)
+
+`web/routes/backtest.py` + `static/js/backtest.js` run isolated point-in-time factor strategy backtests over `pit/monthly/*.parquet` and `benchmarks.parquet`:
+
+- `GET /api/backtest/status` (PIT readiness), `POST /api/backtest` (202), `GET /api/backtests`, `GET /api/backtest/{run_id}`, `GET /api/backtest/{run_id}/trades`, `DELETE /api/backtest/{run_id}`.
+- Runs execute on `BacktestRunner`'s own single-worker thread pool (never touching `JobManager`, `llm_budget`, or `token_meter`), polled every 1 s, writing full JSON artifacts to `data/quant/backtests/<run_id>.json` and metadata/summaries to `backtest_runs`.
 
 #### Automation
 
@@ -193,6 +200,7 @@ A non-CrewAI library under `src/stock_analysis/quant/` maintains a local Parquet
 - `quality.py` / `snapshot.py` / `pipeline.py` — validates daily snapshots and atomically updates `snapshots/latest.json` + `quant.duckdb` views only on gate pass (preserving prior `latest.json` and logging to `alerts_log` on failure). Scheduled nightly via `web/scheduler.py` (`_internal_quant_snapshot`, zero LLM calls) and surfaced on reports/Overview via `get_symbol_snapshot()`.
 - `scoring/` (`schemas.py`, `normalize.py`, `presets.py`, `engine.py`, `prompt_context.py`) — pure NumPy/pandas multi-factor scoring engine supporting all 9 presets (`config/scoring_presets.yaml`), mid-rank percentiles, ±3σ winsorized Z-scores, 2-digit SIC sector-neutral normalization, strict filter-before-normalization, missing-data policies (`renormalize` / `exclude`), per-metric `audit_symbol()` breakdown, `compare_models()`, and CrewAI `{quant_data}` injection via `build_quant_prompt_block()`.
 - `disclosures/` (`form4.py`, `openfigi.py`, `form13f.py`, `congress.py`, `convergence.py`, `pipeline.py`) — Form 4 XML parser/poller (`P`/`S` open-market filter + 90-day net insider buy wired into `snapshot.py`), OpenFIGI CUSIP→ticker SQLite cache, 13F-HR Super Investor QoQ tracker (`config/super_investors.yaml`), provider-gated Congress STOCK Act sync (`get_congress_trades`, `{}` when keyless), and 60-day 4-family convergence scorer (`poll-form4`, `sync-13f`, `sync-congress`, `compute-convergence` CLI commands).
+- `backtest/` (`schemas.py`, `pit_store.py`, `metrics.py`, `engine.py`, `validation.py`, `runner.py`) — zero-look-ahead PIT month-end partition builder (`facts_as_of` only) and SPY/3-month T-bill benchmark builder (`build-benchmarks`, `build-pit-store` CLI commands), equal-weight portfolio simulator (`top_n ∈ {10,20,30,50}`, T-bill cash sleeve, transaction costs, delist rules, survivorship coverage report), institutional analytics (CAGR/Sharpe/Sortino/Calmar/drawdown/monthly heatmap), rolling Walk-Forward Optimization, seeded block-bootstrap Monte Carlo, and isolated `BacktestRunner`.
 
 Output paths are **anchored to the project root** (`settings.PROJECT_ROOT`): `REPORT_OUTPUT_DIR`, `DATA_OUTPUT_DIR`, `QUANT_DATA_DIR`, and `CREW_LOG_FILE` resolve relative values against the project directory regardless of cwd.
 

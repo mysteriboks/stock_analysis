@@ -150,6 +150,10 @@ scoring, full per-factor auditability (`audit_symbol()`), and side-by-side model
 
 Phase C tracks SEC Form 4 insider buys/sells (`P`/`S` open-market trades isolated from `M`/`F`/`G`/`A` compensation mechanics), quarterly 13F-HR institutional holdings with QoQ deltas and OpenFIGI CUSIP resolution (`super_investors.yaml`), provider-gated Congressional STOCK Act trades (cleanly disabled without an API key — never scraped), and a daily 60-day convergence scorer across those three disclosure families plus top-decile quantitative rank. All pipelines run outside `JobManager` with zero LLM calls, drive `#/disclosures`, `priceChart.js` price overlays, and evaluate `score_cross_*`, `insider_buy_above`, `super_investor_new_position`, and `convergence_at_least` alert rules.
 
+### 9. Point-in-Time Backtester & Validation (Phase D)
+
+`quant/backtest/` evaluates any preset or custom scoring model over month-end PIT partitions (`pit/monthly/<YYYY-MM>.parquet`, built exclusively via `facts_as_of` with conservative D+1 filing visibility) and SPY / 3-month T-bill benchmarks (`benchmarks.parquet`). The simulator supports equal-weight Top-N portfolios (`10/20/30/50`), month-end close or next-day open execution, transaction costs in bps, automatic T-bill cash sleeve for unfilled slots, dividend reinvestment, deterministic delisting rules, and explicit survivorship-bias coverage reporting. Optional rolling Walk-Forward Optimization and seeded block-bootstrap Monte Carlo validation run on an isolated single-worker `BacktestRunner` (never touching `JobManager`, `llm_budget`, or `token_meter`) serving `#/backtest`.
+
 ## Data Flow (single analysis)
 
 ```

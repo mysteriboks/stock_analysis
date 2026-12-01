@@ -5,6 +5,7 @@ import { renderReport, downloadReportPdf } from "./dashboard.js";
 import { loadHistory } from "./history.js";
 import { loadScreener } from "./screener.js";
 import { loadDisclosures } from "./disclosures.js";
+import { loadBacktest } from "./backtest.js";
 import { loadScorecard } from "./scorecard.js";
 import { loadWatchlist } from "./watchlist.js";
 import { loadPortfolio } from "./portfolio.js";
@@ -15,7 +16,7 @@ import { initSettings } from "./settings.js";
 
 const VIEWS = {
   new: "view-new", report: "view-report", screener: "view-screener", disclosures: "view-disclosures",
-  history: "view-history",
+  backtest: "view-backtest", history: "view-history",
   scorecard: "view-scorecard",
   watchlist: "view-watchlist", portfolio: "view-portfolio", compare: "view-compare",
   alerts: "view-alerts", automation: "view-automation",
@@ -34,6 +35,7 @@ function route() {
   if (view === "report" && arg) { showView("report"); renderReport(arg); }
   else if (view === "screener") { showView("screener"); loadScreener(); }
   else if (view === "disclosures") { showView("disclosures"); loadDisclosures(); }
+  else if (view === "backtest") { showView("backtest"); loadBacktest(); }
   else if (view === "history") { showView("history"); loadHistory(); }
   else if (view === "scorecard") { showView("scorecard"); loadScorecard(); }
   else if (view === "watchlist") { showView("watchlist"); loadWatchlist(); }

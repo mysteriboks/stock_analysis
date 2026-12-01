@@ -14,6 +14,7 @@ from .routes import (
     alerts,
     analyze,
     automation,
+    backtest,
     compare,
     disclosures,
     history,
@@ -90,6 +91,7 @@ app.include_router(compare.router)
 app.include_router(scorecard.router)
 app.include_router(screener.router)
 app.include_router(disclosures.router)
+app.include_router(backtest.router)
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 

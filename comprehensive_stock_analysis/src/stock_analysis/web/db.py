@@ -250,6 +250,20 @@ CREATE TABLE IF NOT EXISTS convergence_signals (
 );
 CREATE INDEX IF NOT EXISTS idx_conv_date_score
     ON convergence_signals(as_of_date, score);
+CREATE TABLE IF NOT EXISTS backtest_runs (
+    id            TEXT PRIMARY KEY,
+    model_name    TEXT NOT NULL,
+    config_json   TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    progress      REAL NOT NULL DEFAULT 0.0,
+    error         TEXT,
+    artifact_path TEXT,
+    summary_json  TEXT,
+    created_at    TEXT NOT NULL,
+    started_at    TEXT,
+    finished_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bt_created ON backtest_runs(created_at DESC);
 """
 
 
@@ -1282,6 +1296,115 @@ def list_convergence_signals(
         d["quant_flag"] = bool(d.get("quant_flag"))
         out.append(d)
     return out
+
+
+# ── Backtest runs (Phase D) ──────────────────────────────────────────────────
+def _decode_backtest_row(row: sqlite3.Row) -> Dict[str, Any]:
+    out = dict(row)
+    for src, dst in (("config_json", "config"), ("summary_json", "summary")):
+        raw = out.get(src)
+        if isinstance(raw, str) and raw:
+            try:
+                out[dst] = json.loads(raw)
+            except Exception:
+                out[dst] = None
+        else:
+            out[dst] = None
+    return out
+
+
+def create_backtest_run(row: Dict[str, Any]) -> Dict[str, Any]:
+    _ensure()
+    cfg = (
+        row["config_json"]
+        if isinstance(row.get("config_json"), str)
+        else json.dumps(row.get("config") or {})
+    )
+    now = _now_iso()
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO backtest_runs "
+            "(id, model_name, config_json, status, progress, error, "
+            "artifact_path, summary_json, created_at, started_at, finished_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                row["id"],
+                row["model_name"],
+                cfg,
+                row.get("status", "queued"),
+                float(row.get("progress", 0.0)),
+                row.get("error"),
+                row.get("artifact_path"),
+                row.get("summary_json"),
+                row.get("created_at") or now,
+                row.get("started_at"),
+                row.get("finished_at"),
+            ),
+        )
+        conn.commit()
+    return get_backtest_run(row["id"])  # type: ignore[return-value]
+
+
+def update_backtest_run(
+    run_id: str, updates: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    existing = get_backtest_run(run_id)
+    if existing is None:
+        return None
+    fields: List[str] = []
+    vals: List[Any] = []
+    for col in (
+        "status",
+        "progress",
+        "error",
+        "artifact_path",
+        "summary_json",
+        "started_at",
+        "finished_at",
+    ):
+        if col in updates:
+            fields.append(f"{col} = ?")
+            vals.append(updates[col])
+    if "summary" in updates and "summary_json" not in updates:
+        fields.append("summary_json = ?")
+        vals.append(json.dumps(updates["summary"]))
+    if not fields:
+        return existing
+    vals.append(run_id)
+    with _connect() as conn:
+        conn.execute(
+            f"UPDATE backtest_runs SET {', '.join(fields)} WHERE id = ?",
+            tuple(vals),
+        )
+        conn.commit()
+    return get_backtest_run(run_id)
+
+
+def get_backtest_run(run_id: str) -> Optional[Dict[str, Any]]:
+    _ensure()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM backtest_runs WHERE id = ?", (run_id,)
+        ).fetchone()
+    return _decode_backtest_row(row) if row else None
+
+
+def list_backtest_runs(limit: int = 50) -> List[Dict[str, Any]]:
+    _ensure()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM backtest_runs ORDER BY created_at DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+    return [_decode_backtest_row(r) for r in rows]
+
+
+def delete_backtest_run(run_id: str) -> bool:
+    _ensure()
+    with _connect() as conn:
+        cur = conn.execute("DELETE FROM backtest_runs WHERE id = ?", (run_id,))
+        conn.commit()
+        return cur.rowcount == 1
 
 
 try:

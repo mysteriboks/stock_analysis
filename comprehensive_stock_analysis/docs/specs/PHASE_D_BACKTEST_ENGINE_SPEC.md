@@ -1,6 +1,6 @@
 # Phase D Spec — Point-in-Time Survivorship-Aware Backtester & Validation
 
-**Status:** Draft (Ready for Approval)  
+**Status:** Complete  
 **Prepared:** 2026-12-01  
 **Parent plan:** [QUANT_ENHANCEMENT_PLAN.md](../QUANT_ENHANCEMENT_PLAN.md), [QUANT_TECH_STACK.md](../QUANT_TECH_STACK.md)  
 **Prerequisite:** Phases A–C complete
