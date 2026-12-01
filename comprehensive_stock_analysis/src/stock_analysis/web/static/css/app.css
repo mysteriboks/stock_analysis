@@ -598,3 +598,23 @@ table.audit-table th, table.audit-table td { padding: 7px 6px; font-size: 12px; 
 .bt-heat-neg-1 { background: rgba(185, 28, 28, 0.12); color: var(--neg); }
 .bt-heat-neg-2 { background: rgba(185, 28, 28, 0.24); color: var(--neg); }
 .bt-heat-neg-3 { background: rgba(185, 28, 28, 0.38); color: var(--neg); font-weight: 600; }
+
+/* ─── Phase E: NL Search, Formula Sandbox & Filing Diff ───────────── */
+.nl-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.nl-bar input[type="search"] {
+  flex: 1;
+  min-width: 240px;
+}
+.fdiff-hit {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  margin-bottom: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}

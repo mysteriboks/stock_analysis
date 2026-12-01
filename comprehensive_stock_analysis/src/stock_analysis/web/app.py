@@ -17,7 +17,10 @@ from .routes import (
     backtest,
     compare,
     disclosures,
+    filing_diff,
+    formulas,
     history,
+    nl_search,
     portfolio,
     providers,
     results,
@@ -92,6 +95,9 @@ app.include_router(scorecard.router)
 app.include_router(screener.router)
 app.include_router(disclosures.router)
 app.include_router(backtest.router)
+app.include_router(formulas.router)
+app.include_router(nl_search.router)
+app.include_router(filing_diff.router)
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 

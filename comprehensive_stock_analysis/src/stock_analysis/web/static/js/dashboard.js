@@ -124,6 +124,68 @@ function buildDashboard() {
   const sent = chart.sentiment_snapshot || {};
   if (Object.values(sent).some((v) => v !== null && v !== undefined)) host.append(sentimentTiles(sent));
   if ((chart.peers || []).length) host.append(peersTable(chart.peers));
+  if (!isEtf) host.append(filingDiffPanel(symbol));
+}
+
+function filingDiffPanel(symbol) {
+  const body = el("div", { style: "margin-top:10px" },
+    el("p", { class: "muted" }, "Compare Item 1A (Risk Factors) and Item 7 (MD&A) against the prior SEC filing for newly added red flags."));
+  const loadDiff = async (formType, summarize = false) => {
+    body.innerHTML = "";
+    body.append(el("p", { class: "muted" }, `Loading ${formType} diff from SEC EDGAR…`));
+    try {
+      const data = await fetchJSON(
+        `/api/filing-diff/${encodeURIComponent(symbol)}?form_type=${encodeURIComponent(formType)}&summarize=${summarize}`,
+      );
+      body.innerHTML = "";
+      const lvl = data.risk_delta_level || "low";
+      const badgeCls = lvl === "high" ? "badge-sell" : lvl === "elevated" ? "badge-neutral" : "badge-buy";
+      body.append(
+        el("div", { class: "freshness-row", style: "margin-bottom:10px" },
+          el("span", { class: `rec-badge ${badgeCls}` }, `Risk Delta: ${lvl.toUpperCase()}`),
+          el("span", { class: "chip" }, `${data.prior_filing?.filing_date || "?"} → ${data.latest_filing?.filing_date || "?"}`),
+          el("span", { class: "chip" }, `Item 1A +${data.item_1a?.added_count || 0} / -${data.item_1a?.removed_count || 0}`),
+          el("span", { class: "chip" }, `Item 7 +${data.item_7?.added_count || 0} / -${data.item_7?.removed_count || 0}`),
+        ),
+      );
+      if (data.ai_summary?.summary) {
+        body.append(el("p", { style: "margin:8px 0 12px" }, el("strong", {}, "AI Summary: "), data.ai_summary.summary));
+      }
+      const hits = data.red_flags || [];
+      if (!hits.length) {
+        body.append(el("p", { class: "muted" }, "No red-flag keywords matched in newly added sentences."));
+      } else {
+        for (const h of hits.slice(0, 15)) {
+          body.append(
+            el("div", { class: "fdiff-hit" },
+              el("span", { class: `rec-badge ${h.severity === "high" ? "badge-sell" : "badge-neutral"}` }, h.label),
+              " ",
+              el("span", { class: "muted" }, `(${h.section}) `),
+              h.sentence,
+            ),
+          );
+        }
+      }
+    } catch (err) {
+      body.innerHTML = "";
+      body.append(el("p", { class: "muted" }, `Filing diff unavailable: ${err.message}`));
+    }
+  };
+
+  return el("div", { class: "panel", style: "margin-top:18px" },
+    el("div", { class: "panel-toolbar" },
+      el("div", {},
+        el("h3", {}, "SEC Filing Diff & Red Flags"),
+        el("p", { class: "panel-sub" }, "Detects newly added litigation, going-concern, liquidity, covenant, cybersecurity, and restatement disclosures."),
+      ),
+      el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
+        el("button", { type: "button", class: "btn btn-secondary btn-sm", onclick: () => loadDiff("10-K", false) }, "Diff 10-K"),
+        el("button", { type: "button", class: "btn btn-secondary btn-sm", onclick: () => loadDiff("10-Q", false) }, "Diff 10-Q"),
+        el("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: () => loadDiff("10-K", true) }, "Summarize 10-K (AI)"),
+      ),
+    ),
+    body,
+  );
 }
 
 function resetTabs() {

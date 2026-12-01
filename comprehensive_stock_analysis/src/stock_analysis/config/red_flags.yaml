@@ -1,0 +1,88 @@
+categories:
+  litigation:
+    label: Litigation & Regulatory
+    severity: high
+    keywords:
+      - class action
+      - subpoena
+      - sec investigation
+      - department of justice
+      - doj investigation
+      - antitrust
+      - patent infringement
+      - regulatory inquiry
+      - legal proceedings
+      - settlement agreement
+      - enforcement action
+  going_concern:
+    label: Going Concern
+    severity: high
+    keywords:
+      - substantial doubt
+      - going concern
+      - ability to continue as a going concern
+      - continue as a going concern
+  liquidity_covenant:
+    label: Liquidity & Covenants
+    severity: high
+    keywords:
+      - debt covenant
+      - financial covenant
+      - event of default
+      - forbearance
+      - liquidity shortfall
+      - credit facility breach
+      - covenant breach
+      - covenant violation
+      - refinancing risk
+      - insolvency
+  customer_concentration:
+    label: Customer Concentration
+    severity: medium
+    keywords:
+      - single customer
+      - largest customer
+      - customer concentration
+      - accounts for more than
+      - accounted for more than
+      - loss of a key customer
+      - loss of our largest
+  material_weakness:
+    label: Material Weakness & Controls
+    severity: high
+    keywords:
+      - material weakness
+      - ineffective internal control
+      - internal control over financial reporting
+      - significant deficiency
+      - remediation plan
+  cybersecurity:
+    label: Cybersecurity Incident
+    severity: medium
+    keywords:
+      - ransomware
+      - data breach
+      - unauthorized access
+      - cybersecurity incident
+      - security breach
+      - exfiltration
+      - threat actor
+  restatement:
+    label: Restatement & Revision
+    severity: high
+    keywords:
+      - restatement
+      - restate
+      - restated financial statements
+      - revision of previously issued
+      - accounting error
+      - non-reliance
+
+summary_prompt: |
+  Summarize the material new risk disclosures added in the latest SEC filing below.
+  Return ONLY valid JSON:
+  {
+    "summary": "2-4 concise sentences summarizing the most material new risks.",
+    "top_themes": ["theme 1", "theme 2"]
+  }
+  Do not invent figures or cite facts not present in the provided excerpts.

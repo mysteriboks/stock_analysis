@@ -193,6 +193,51 @@ async function loadPortfolioXray() {
     ),
   );
   await renderXrayBody(xrayHost, bodyHost);
+  await renderTlhPanel();
+}
+
+async function renderTlhPanel() {
+  const host = $("#portfolio-tlh");
+  if (!host) return;
+  try {
+    const data = await fetchJSON("/api/portfolio/tlh");
+    const cands = data.candidates || [];
+    host.classList.remove("hidden");
+    host.innerHTML = "";
+    const body = cands.length
+      ? el("div", { style: "overflow-x:auto;margin-top:12px" },
+        el("table", { class: "peers" },
+          el("thead", {}, el("tr", {},
+            ["Symbol", "Lot Date", "Qty", "Cost", "Price", "Unrealized Loss", "Term", "Wash-Sale Risk"].map((h) => el("th", {}, h)))),
+          el("tbody", {}, ...cands.map((c) => el("tr", {},
+            el("td", {}, el("strong", {}, c.symbol)),
+            el("td", {}, c.lot_date),
+            el("td", { class: "num" }, fmtNum(c.qty, 4)),
+            el("td", { class: "num" }, fmtMoney(c.cost_basis)),
+            el("td", { class: "num" }, fmtMoney(c.current_price)),
+            el("td", { class: "num neg" }, `${fmtMoney(c.unrealized_loss)} (${fmtNum(c.unrealized_loss_pct, 1)}%)`),
+            el("td", {}, c.term === "long_term" ? "Long-Term" : "Short-Term"),
+            el("td", {}, c.wash_sale_risk
+              ? el("span", { class: "rec-badge badge-sell", title: c.wash_sale_reason || "" }, "⚠ ±30d Wash Risk")
+              : el("span", { class: "muted" }, "Clear")),
+          ))),
+        ))
+      : el("p", { class: "muted", style: "margin-top:10px" },
+        `No open lots currently exceed -$${fmtNum(data.min_loss_usd, 0)} and -${fmtNum(data.min_loss_pct, 0)}% loss.`);
+
+    host.append(
+      el("div", { class: "panel" },
+        el("div", { class: "panel-head" },
+          el("h3", {}, "Tax-Loss Harvesting Candidates"),
+          el("span", { class: "muted" }, `Harvestable loss: ${fmtMoney(data.total_harvestable_loss)}`),
+        ),
+        el("p", { class: "panel-sub" }, "Informational FIFO lot estimate only — not tax advice; consult a tax professional before executing wash-sale-sensitive trades."),
+        body,
+      ),
+    );
+  } catch (_) {
+    host.classList.add("hidden");
+  }
 }
 
 async function renderXrayBody(xrayHost, bodyHost) {
@@ -219,11 +264,18 @@ async function renderXrayBody(xrayHost, bodyHost) {
 
   bodyHost.innerHTML = "";
   const inUniv = (data.positions || []).filter((p) => p.in_universe);
+  const driftDelta = data.drift?.portfolio_score_delta;
+  const driftBadge = driftDelta != null
+    ? el("span", { class: `num ${driftDelta >= 0 ? "pos" : "neg"}`, style: "font-size:12px;margin-left:6px" },
+      `(${driftDelta >= 0 ? "+" : ""}${fmtNum(driftDelta, 1)} vs prior)`)
+    : null;
   bodyHost.append(
     el("div", { class: "tiles", style: "margin-top:14px" },
       el("div", { class: "tile" },
         el("div", { class: "k" }, "Portfolio Composite"),
-        el("div", { class: "v num" }, data.portfolio_score != null ? `${fmtNum(data.portfolio_score, 1)} / 100` : "—"),
+        el("div", { class: "v num" },
+          data.portfolio_score != null ? `${fmtNum(data.portfolio_score, 1)} / 100` : "—",
+          driftBadge),
       ),
       el("div", { class: "tile" },
         el("div", { class: "k" }, "Holdings Scored"),
