@@ -113,6 +113,7 @@ class JobManager:
                     "depth": job.depth,
                     "asset_type": job.asset_type,
                     "use_cache": 1 if job.use_cache else 0,
+                    "resume": 1 if job.resume else 0,
                     "origin": job.origin,
                     "state": job.state,
                     "stage": job.stage,
@@ -147,7 +148,10 @@ class JobManager:
         already queued/running, return that job instead (coalescing) so repeated
         or scheduled submissions never pile up duplicate work."""
         with self._lock:
-            existing = self._find_coalescible(symbol, depth, llm_provider, model)
+            existing = self._find_coalescible(
+                symbol, depth, use_cache=use_cache, resume=resume,
+                llm_provider=llm_provider, model=model,
+            )
             if existing is not None:
                 return existing
             job = Job(
@@ -171,6 +175,9 @@ class JobManager:
         self,
         symbol: str,
         depth: str,
+        *,
+        use_cache: bool,
+        resume: bool,
         llm_provider: Optional[str],
         model: Optional[str],
     ) -> Optional[Job]:
@@ -186,6 +193,11 @@ class JobManager:
                 and _DEPTH_RANK.get(job.depth, 1) >= want
                 and job.llm_provider == llm_provider
                 and job.model == model
+                # Refresh and resume change execution semantics. Attaching
+                # either request to a plain cached job discards the caller's
+                # intent even though the symbol and depth happen to match.
+                and job.use_cache == use_cache
+                and job.resume == resume
             ):
                 return job
         return None
@@ -412,6 +424,9 @@ class JobManager:
                     job.review = review_and_log(
                         job.symbol,
                         degradations=(job.result or {}).get("degradations"),
+                        current_recommendation_produced=bool(
+                            (job.result or {}).get("recommendation")
+                        ),
                     )
                 except Exception:  # review must never affect the outcome
                     _logger.exception("run review failed for %s", job.symbol)
@@ -440,6 +455,11 @@ class JobManager:
 
     def _post_run_alerts_and_history(self, job: Job) -> None:
         """Fire alerts and capture a recommendation snapshot after a run."""
+        # These are actionable outputs. A failed, aborted, or review-rejected
+        # run can leave the previous files in the shared symbol directory, so
+        # consuming them here would make an old call look newly issued.
+        if job.state != "completed" or not (job.review or {}).get("ok", False):
+            return
         try:
             import json as _json
 
@@ -455,7 +475,7 @@ class JobManager:
             if prev_p and prev_p.exists():
                 prev_rec_data = _json.loads(prev_p.read_text(encoding="utf-8"))
             check_and_dispatch(job.symbol, cur_rec, prev_rec_data)
-            if job.state == "completed" and cur_rec:
+            if cur_rec:
                 self._capture_rec_history(job, cur_rec)
         except Exception:
             # This block owns alert dispatch. Swallowing it silently meant a
@@ -511,13 +531,24 @@ class JobManager:
 
             db.mark_orphaned_running()
             for row in db.queued_jobs():
-                self.submit(
-                    row["symbol"],
-                    row["depth"],
-                    row["asset_type"],
-                    bool(row["use_cache"]),
+                # Preserve the durable identity and all execution options.
+                # submit() creates a new id and previously left the original
+                # SQLite row queued forever, duplicating it on every restart.
+                job = Job(
+                    id=row["id"],
+                    symbol=row["symbol"],
+                    depth=row["depth"],
+                    asset_type=row["asset_type"],
+                    use_cache=bool(row["use_cache"]),
+                    resume=bool(row.get("resume") or False),
                     origin=row.get("origin") or "manual",
+                    state="queued",
+                    created_at=row.get("created_at") or _now(),
                 )
+                with self._lock:
+                    self._jobs[job.id] = job
+                    self._pending.append(job.id)
+                self._executor.submit(self._run_wrapper, job.id)
         except Exception:
             _logger.debug("job recovery skipped", exc_info=True)
 

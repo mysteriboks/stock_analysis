@@ -21,6 +21,34 @@ class Settings(BaseSettings):
     Leave them as empty strings to rely solely on llm_config.yaml.
     """
 
+    _SENSITIVE_REPR_FIELDS = frozenset(
+        {
+            "openai_api_key",
+            "anthropic_api_key",
+            "fred_api_key",
+            "fmp_api_key",
+            "polygon_api_key",
+            "sec_api_key",
+            "alpaca_api_key",
+            "alpaca_api_secret",
+            "finnhub_api_key",
+            "alpha_vantage_api_key",
+            "marketaux_api_key",
+            "reddit_client_id",
+            "reddit_client_secret",
+            "alert_smtp_password",
+            "alert_webhook_url",
+        }
+    )
+
+    def __repr_args__(self):  # type: ignore[no-untyped-def]
+        """Keep credentials out of tracebacks and assertion diagnostics."""
+        for name, value in super().__repr_args__():
+            if name in self._SENSITIVE_REPR_FIELDS and value:
+                yield name, "**********"
+            else:
+                yield name, value
+
     # ── API Keys ──────────────────────────────────────────────────────────────
     openai_api_key: Optional[str] = Field(None, validation_alias="OPENAI_API_KEY")
     anthropic_api_key: Optional[str] = Field(None, validation_alias="ANTHROPIC_API_KEY")

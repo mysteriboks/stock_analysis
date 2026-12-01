@@ -706,7 +706,11 @@ def _check_reader_visible_defects(
         )
 
 
-def review_run(symbol: str, degradations: Optional[List[str]] = None) -> Dict[str, Any]:
+def review_run(
+    symbol: str,
+    degradations: Optional[List[str]] = None,
+    current_recommendation_produced: Optional[bool] = None,
+) -> Dict[str, Any]:
     """Check a completed run against what the UI needs to display it.
 
     ``degradations`` is the flow's own list of caught-and-worked-around
@@ -731,6 +735,15 @@ def review_run(symbol: str, degradations: Optional[List[str]] = None) -> Dict[st
             symbol, _read_json(_paths.recommendation_path(symbol)) or {}, issues
         )
         _check_narrative_consistency(symbol, issues)
+        if current_recommendation_produced is False:
+            issues.append(
+                _issue(
+                    "error",
+                    "current_recommendation_missing",
+                    "this run produced no validated recommendation; any JSON "
+                    "still on disk belongs to an earlier run",
+                )
+            )
         for detail in degradations or []:
             issues.append(_issue("warning", "stage_degraded", detail))
     except Exception as exc:  # pragma: no cover - review must never break a run
@@ -749,11 +762,17 @@ def review_run(symbol: str, degradations: Optional[List[str]] = None) -> Dict[st
 
 
 def review_and_log(
-    symbol: str, degradations: Optional[List[str]] = None
+    symbol: str,
+    degradations: Optional[List[str]] = None,
+    current_recommendation_produced: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """review_run() plus a log line per issue, so a degraded run is visible in
     the log without anyone thinking to look at the UI."""
-    result = review_run(symbol, degradations=degradations)
+    result = review_run(
+        symbol,
+        degradations=degradations,
+        current_recommendation_produced=current_recommendation_produced,
+    )
     for issue in result["issues"]:
         log = _logger.error if issue["severity"] == "error" else _logger.warning
         log(

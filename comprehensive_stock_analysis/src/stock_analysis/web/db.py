@@ -29,11 +29,31 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """sqlite3.Connection whose ``with`` block also closes the connection.
+
+    A plain ``with conn:`` only commits/rolls back — it leaves the connection
+    open until GC, which leaked one connection per DB call (the source of the
+    ResourceWarning flood in the test suite). Closing here is safe for every
+    caller because every call site already wraps the connection in ``with``.
+    """
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(_db_path(), timeout=10)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=5000")
+    conn = sqlite3.connect(_db_path(), timeout=10, factory=_ClosingConnection)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 
@@ -49,6 +69,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     depth         TEXT NOT NULL,
     asset_type    TEXT NOT NULL,
     use_cache     INTEGER NOT NULL DEFAULT 1,
+    resume        INTEGER NOT NULL DEFAULT 0,
     origin        TEXT NOT NULL DEFAULT 'manual',
     state         TEXT NOT NULL DEFAULT 'queued',
     stage         TEXT,
@@ -140,6 +161,15 @@ def init_db() -> None:
     _db_path().parent.mkdir(parents=True, exist_ok=True)
     with _connect() as conn:
         conn.executescript(_SCHEMA)
+        # Existing installations predate the resume flag. SQLite has no
+        # ADD COLUMN IF NOT EXISTS on supported versions, so inspect first.
+        job_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()
+        }
+        if "resume" not in job_columns:
+            conn.execute(
+                "ALTER TABLE jobs ADD COLUMN resume INTEGER NOT NULL DEFAULT 0"
+            )
         conn.commit()
     _import_legacy_watchlist()
     _initialized = True
@@ -234,6 +264,7 @@ def upsert_job(job: Dict[str, Any]) -> None:
         "depth",
         "asset_type",
         "use_cache",
+        "resume",
         "origin",
         "state",
         "stage",
@@ -246,7 +277,7 @@ def upsert_job(job: Dict[str, Any]) -> None:
         "started_at",
         "finished_at",
     )
-    values = [job.get(c) for c in cols]
+    values = [job.get(c, 0) if c == "resume" else job.get(c) for c in cols]
     placeholders = ", ".join("?" for _ in cols)
     updates = ", ".join(f"{c}=excluded.{c}" for c in cols if c != "id")
     with _connect() as conn:
@@ -575,9 +606,32 @@ def add_transaction(tx: Dict[str, Any]) -> int:
 
 
 def add_transactions(txs: List[Dict[str, Any]]) -> int:
-    """Bulk insert (CSV import). Returns the number of rows inserted."""
-    for tx in txs:
-        add_transaction(tx)
+    """Bulk insert (CSV import). Returns the number of rows inserted.
+
+    One connection + one commit: a mid-import failure rolls the whole batch
+    back instead of leaving a partially-imported ledger.
+    """
+    _ensure()
+    with _connect() as conn:
+        conn.executemany(
+            "INSERT INTO transactions (symbol, side, qty, price, fees, "
+            "date, note, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                (
+                    tx["symbol"],
+                    tx["side"],
+                    float(tx["qty"]),
+                    float(tx["price"]),
+                    float(tx.get("fees") or 0),
+                    tx["date"],
+                    tx.get("note", ""),
+                    tx.get("created_at") or _now_iso(),
+                )
+                for tx in txs
+            ),
+        )
+        conn.commit()
     return len(txs)
 
 

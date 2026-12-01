@@ -2,12 +2,7 @@
 #
 # Priority chain (highest wins):
 #   constructor args  >  agents.yaml llm_config block  >  this file per-agent
-#   >  this file categories  >  environment variables  >  this file global defaults
-#
-# Category tier: change the model for a whole class of agents at once by
-# editing one `categories` entry below. An agent's category comes from
-# `agent_categories`; per-agent entries under `agents` still win over the
-# category for fine-grained overrides.
+#   >  environment variables  >  this file global defaults
 #
 # Environment variable overrides (global):
 #   LLM_PROVIDER      — e.g. openai | anthropic | ollama | azure | groq | mistral
@@ -19,83 +14,93 @@
 
 # ── Global defaults ────────────────────────────────────────────────────────────
 global:
-  provider: openai
-  model: gpt-6-luna
+  provider: openrouter
+  # Bulk agents run on glm-5.3-flash — proven reliable across every tier on
+  # this pipeline (deepseek-v4.1-flash was tried first and repeatedly returned
+  # empty responses / exhausted its reasoning-token budget at high effort).
+  model: z-ai/glm-5.3-flash
+  # glm-5.3-flash accepts a reasoning_effort lever; keep it low globally —
+  # tiers raise it only where the task justifies the token spend.
+  reasoning_effort: low
+  # Per-task hard timeout in seconds (CrewAI Agent.max_execution_time).
+  # The advisor runs at high reasoning effort and legitimately needs more
+  # than 300s. Override per agent in agents.yaml with `max_execution_time:`
+  # if one needs longer.
+  max_execution_time: 600
   # No temperature override: gpt-5.6-luna rejects any value other than its
   # own default (1) — "Unsupported value: 'temperature' does not support 0.1
   # with this model" on every call, self-corrected by the reactive fallback
   # in base_agent.py but at the cost of one doomed request per agent. Fixed
   # here at the source for a model we already know rejects it; the reactive
   # fallback stays in place for any other model that turns out to as well.
-  # gpt-5.6-*/gpt-6-luna reject function tools combined with their default
-  # reasoning effort ("Function tools with reasoning_effort are not supported
-  # ... set reasoning_effort to 'none'"). Without this, every agent's first
-  # call is a doomed 400 that the reactive fallback retries, and crewai prints
-  # an "Event pairing mismatch ... llm_call_failed" warning for each one.
-  # OpenAI-only; ignored for other providers.
-  reasoning_effort: none
   max_tokens: 16000
   timeout: 120        # seconds before LLM call is aborted
   max_retries: 3      # retry attempts on transient errors
 
-# ── Category defaults ────────────────────────────────────────────────────────
-# One model per workload class. Values below track the global default —
-# change a single entry to switch that class (e.g. give `synthesis` a
-# stronger reasoning model while keeping `extraction` on fast/cheap flash,
-# or point a class at openrouter/z-ai/glm-5.3-flash).
-# Recognised keys per category: provider, model, temperature, max_tokens,
-# timeout, max_retries, reasoning_effort (unset keys inherit from global/env).
-categories:
-  extraction:       # data_collector — high-volume fetch/summarise, cheap + fast
-    provider: openai
-    model: gpt-6-luna
-  quantitative:     # technical/fundamental/risk — calculator-driven, deterministic
-    provider: openai
-    model: gpt-6-luna
-  narrative:        # sentiment/market/industry/competitor/economic — web-grounded prose
-    provider: openai
-    model: gpt-6-luna
-  synthesis:        # investment_advisor/report_generator — judgment + long-form thesis
-    provider: openai
-    model: gpt-6-luna
-
-# ── Agent → category mapping ───────────────────────────────────────────────
-agent_categories:
-  data_collector: extraction
-  technical_analyst: quantitative
-  fundamental_analyst: quantitative
-  risk_analyst: quantitative
-  sentiment_analyst: narrative
-  market_analyst: narrative
-  industry_analyst: narrative
-  competitor_analyst: narrative
-  economic_analyst: narrative
-  investment_advisor: synthesis
-  report_generator: synthesis
-
-# ── Per-agent overrides ────────────────────────────────────────────────────────
-# Set only the values that differ from the global defaults above.
-# Recognised keys: provider, model, temperature, max_tokens, reasoning_effort
+# ── Agent tiers ────────────────────────────────────────────────────────────────
+# Agents are grouped by the kind of LLM capability their task actually needs,
+# not by role. Every agent is explicitly wired to a tier below — `global:` is
+# a deployment-wide fallback only, used when a tier/agent has no setting of
+# its own at all, not a default any agent quietly relies on. To retarget a
+# tier onto a different model/effort, edit its anchor once; every agent
+# pointing at it picks up the change. Recognised keys per tier: provider,
+# model, temperature, max_tokens, reasoning_effort.
 #
-# reasoning_effort is always sent (default "none"): OpenAI reasoning models
-# reject function tools combined with any other effort on /v1/chat/completions.
-# NOTE: reasoning-MANDATORY models (e.g. stealth/ox-alpha) reject "none" with
-# 400 "Reasoning is mandatory for this endpoint" — set minimal|low|medium|high
-# for those. Example — investment_advisor doing deep analysis:
+#   Tier A — numeric interpretation: tools already computed the numbers
+#            (indicators, risk scores, sentiment ratios); the agent explains
+#            them, not derives them. Lowest reasoning need.
+#              technical_analyst, risk_analyst, sentiment_analyst,
+#              market_analyst, economic_analyst
 #
-#   investment_advisor:
-#     model: openai/o3
-#     reasoning_effort: high
+#   Tier B — qualitative synthesis: reads filings/news/transcripts and writes
+#            a coherent narrative judgment from mixed sources.
+#              data_collector, fundamental_analyst, industry_analyst,
+#              competitor_analyst
+#
+#   Tier C — cross-synthesis judgment: reconciles every upstream analysis into
+#            one recommendation. The task most likely to benefit from a
+#            stronger reasoning model or higher effort.
+#              investment_advisor
+#
+#   Tier D — long-form writing: no tools, huge accumulated context, produces
+#            the final structured report. Writing quality and long-context
+#            coherence matter more than reasoning depth.
+#              report_generator
+tiers:
+  tier_a: &tier_a
+    model: z-ai/glm-5.3-flash
+    reasoning_effort: low
+  tier_b: &tier_b
+    model: z-ai/glm-5.3-flash
+    reasoning_effort: medium
+  tier_c: &tier_c
+    model: z-ai/glm-5.3-flash
+    reasoning_effort: high   # the one stage worth paying for deeper reasoning
+  tier_d: &tier_d
+    model: z-ai/glm-5.3-flash
+    reasoning_effort: low
+
 agents:
-  investment_advisor:
-    model: gpt-6-luna     # or: provider: anthropic / model: claude-sonnet-4-6
-    # No temperature override, for the same reason as the global default:
-    # gpt-5.6-terra also only accepts its own default temperature (1).
-    # "Deterministic output for the buy/sell/hold call" was the intent, but
-    # this model has no lever for that — every request was rejected and
-    # silently retried without it, same call cost as the unset default.
-  report_generator:
-    model: gpt-6-luna      # or: provider: anthropic / model: claude-sonnet-4-6
+  # Tier A — numeric interpretation (tools already computed the numbers; the
+  # agent explains them, not derives them)
+  technical_analyst: *tier_a
+  risk_analyst: *tier_a
+  sentiment_analyst: *tier_a
+  market_analyst: *tier_a
+  economic_analyst: *tier_a
+  # Tier B — qualitative synthesis (reads filings/news/transcripts and writes
+  # a narrative judgment from mixed sources — more inferential than Tier A)
+  data_collector: *tier_b
+  fundamental_analyst: *tier_b
+  industry_analyst: *tier_b
+  competitor_analyst: *tier_b
+  # Tier C — cross-synthesis judgment (the only tier diverging on model/effort
+  # from global by design: higher reasoning effort for the stage that
+  # reconciles every upstream analysis into one recommendation)
+  investment_advisor: *tier_c
+  # Tier D — long-form writing (no tools, huge accumulated context; writing
+  # quality and long-context coherence matter more than reasoning depth)
+  report_generator: *tier_d
 
 
 # ── Provider → LiteLLM model-string prefix mapping ────────────────────────────
@@ -116,7 +121,6 @@ provider_prefixes:
   deepseek: "deepseek/"
   openrouter: "openrouter/"
   xai: "xai/"
-  zai: "zai/"
   perplexity: "perplexity/"
   fireworks_ai: "fireworks_ai/"
   together_ai: "together_ai/"

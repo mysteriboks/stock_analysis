@@ -2,8 +2,10 @@
 
 import json
 import logging
+import os
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -55,12 +57,30 @@ def _write_report_file(symbol: str, filename: str, content: str) -> None:
     the leading slash from absolute non-template output_file paths, which would
     silently redirect output to a cwd-relative location.
     """
+    tmp_path: Optional[Path] = None
     try:
         path = Path(_report_path(symbol, filename))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        # Readers poll while the worker writes. Replace a complete temp file in
+        # one operation so they never observe truncated JSON or markdown.
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp.write(content)
+            tmp_path = Path(tmp.name)
+        os.replace(tmp_path, path)
     except Exception as exc:
         _logger.warning("Could not write %s: %s", filename, exc)
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 # ── Typed flow state ──────────────────────────────────────────────────────────
@@ -283,9 +303,9 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         on the global model — pointless if it already ran on the global model.
         """
         try:
-            advisor_cfg = config_loader.load_llm_config().agents.get(
-                "investment_advisor"
-            ) or {}
+            advisor_cfg = (
+                config_loader.load_llm_config().agents.get("investment_advisor") or {}
+            )
             specialized_model = advisor_cfg.get("model")
             if not specialized_model:
                 return False
@@ -713,7 +733,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         except Exception as _exc:
             _logger.warning("Structured data fetch failed: %s", _exc)
 
-    def _fetch_structured(self) -> None:
+    def _fetch_structured(self, *, publish: bool = True) -> None:
         """Reuse a recent structured fetch for this symbol, else fetch fresh.
 
         The full data bundle (structured blocks, technical summary, chart data)
@@ -741,16 +761,21 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             # so the next normal run can reuse it.
             if bundle and caching_enabled:
                 set_cached("structured", sym, bundle, settings.data_cache_ttl)
-        if bundle:
+        if bundle and publish:
             self._apply_structured_bundle(bundle)
 
     def _apply_structured_bundle(self, bundle: Dict[str, Any]) -> None:
         """Restore state from a (fresh or cached) bundle and write chart data."""
         sym = self.state.symbol
         structured = bundle.get("structured") or {}
-        self.state.data["structured"] = structured
+        # Flow.state returns a fresh model copy on access. Mutating a nested
+        # dict through one copy is therefore unreliable. Build the complete
+        # data value locally and assign it once so every later stage sees the
+        # exact structured bundle used to write the chart artifact.
+        state_data = dict(self.state.data or {})
+        state_data["structured"] = structured
         if bundle.get("technical_summary") is not None:
-            self.state.data["technical_summary"] = bundle["technical_summary"]
+            state_data["technical_summary"] = bundle["technical_summary"]
         _logger.info(
             "[collect_data] structured blocks for %s: %s", sym, list(structured.keys())
         )
@@ -778,9 +803,14 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             # The original fetch time (survives cache hits) — drives the
             # dashboard's data-freshness indicator.
             chart["data_fetched_at"] = bundle.get("data_fetched_at")
+            # _inputs() reads forecast and forecast_valuation from this block.
+            # Previously the chart was written to disk but never stored in
+            # state, so the advisor was told that no forecast existed.
+            state_data["chart"] = chart
             _write_report_file(
                 sym, f"{sym}_chart_data.json", json.dumps(chart, indent=2)
             )
+        self.state.data = state_data
 
     def _fetch_structured_uncached(self) -> Dict[str, Any]:
         """Fetch all structured data with one shared Ticker + parallel summarizers.
@@ -834,14 +864,23 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             jobs["peers"] = lambda: ys.summarize_peers(sym)
 
         fetched: Dict[str, Any] = {}
-        with ThreadPoolExecutor(max_workers=min(len(jobs), settings.max_workers)) as ex:
-            futures = {ex.submit(fn): name for name, fn in jobs.items()}
-            for fut in as_completed(futures):
-                name = futures[fut]
-                try:
-                    fetched[name] = fut.result()
-                except Exception as exc:
-                    _logger.warning("Structured fetch '%s' failed: %s", name, exc)
+        ex = ThreadPoolExecutor(max_workers=min(len(jobs), settings.max_workers))
+        futures = {ex.submit(fn): name for name, fn in jobs.items()}
+        done, pending = wait(futures, timeout=45)
+        for fut in done:
+            name = futures[fut]
+            try:
+                fetched[name] = fut.result()
+            except Exception as exc:
+                _logger.warning("Structured fetch '%s' failed: %s", name, exc)
+        for fut in pending:
+            name = futures[fut]
+            fut.cancel()
+            _logger.warning("Structured fetch '%s' exceeded the 45s stage budget", name)
+        # Do not let one slow optional source hold the analysis queue. Running
+        # provider calls have their own HTTP timeouts and finish in the
+        # background; queued calls are cancelled here.
+        ex.shutdown(wait=False, cancel_futures=True)
 
         for key in ("analyst", "financials", "ownership", "etf_portfolio"):
             if fetched.get(key):
@@ -881,7 +920,15 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         seg_names = list(
             (seg_periods[0].get("segments") or {}).keys() if seg_periods else []
         )
-        segment_groups = ys.named_segment_peer_tickers(seg_names)
+        # The subject's own industry label counts as a "segment name" too —
+        # many issuers (foreign private issuers especially) report no product
+        # segments at all, so it's the only signal available to catch a broad
+        # yfinance label (e.g. "Information Technology Services") that hides
+        # very different business models at the same market cap.
+        company_industry = ((yf_result or {}).get("company_info") or {}).get("industry")
+        segment_groups = ys.named_segment_peer_tickers(
+            seg_names + ([company_industry] if company_industry else [])
+        )
         segment_tickers = sorted(
             {t for tickers in segment_groups.values() for t in tickers}
         )
@@ -1681,7 +1728,32 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         for marker in self._STAGE_ERROR_MARKERS:
             if marker in lowered:
                 return f"leaked machinery ({marker!r})"
+        if self._looks_truncated(body):
+            return "output appears truncated"
         return None
+
+    @staticmethod
+    def _looks_truncated(text: str) -> bool:
+        """Detect output cut off mid-generation (premature stop / token cap).
+
+        Free models sometimes end an answer mid-word or leave markdown open.
+        CrewAI treats any non-error response as success, so without this check
+        a beheaded analysis is stored and reported as ✓ complete. Heuristics:
+        an unclosed **bold** marker, or a final line that ends mid-word with no
+        terminal punctuation. Deliberately conservative — tables and code
+        blocks legitimately end without sentence punctuation.
+        """
+        stripped = text.rstrip()
+        if not stripped:
+            return False
+        if stripped.count("**") % 2 != 0:
+            return True
+        last_line = stripped.splitlines()[-1].rstrip()
+        # Headings/list/table/blockquote endings are legitimate without
+        # sentence punctuation.
+        if re.match(r"^[#>|*\-\d]", last_line):
+            return False
+        return len(last_line) > 0 and last_line[-1] not in ".!?:;)\"'”]"
 
     def _run_stages(self, stages: List[Tuple[type, str, str]]) -> None:
         """Run independent analysis stages concurrently.
@@ -1767,7 +1839,17 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
                         self.state.degradations.append(msg)
                 except Exception as exc:
                     _logger.error("Stage '%s' failed: %s", key, exc)
-                    self.state.errors.append(f"{key}: {exc}")
+                    # A failed stage degrades the report, it does not fail the
+                    # run: synthesis and report generation still execute on
+                    # whatever succeeded (plus the deterministic collected-data
+                    # side-channels), so the stage is named here — surfaced in
+                    # the run report, job result, and history marker — rather
+                    # than in state.errors, which would mark the whole run
+                    # "failed" despite complete artifacts.
+                    self.state.degradations.append(
+                        f"{key}: analysis stage failed ({exc}) — "
+                        "report generated without this stage's findings"
+                    )
 
     # ── stage 2: route by depth ────────────────────────────────────────────────
 
@@ -2128,7 +2210,24 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             return
 
         try:
-            rendered = render_html_report(sym, asset_type=self.state.asset_type)
+            current_rec: Dict[str, Any] = {}
+            rec_text = (self.state.recommendation or {}).get("result")
+            if rec_text:
+                try:
+                    current_rec = json.loads(_strip_md_fences(str(rec_text)))
+                except (TypeError, ValueError):
+                    current_rec = {}
+            rendered = render_html_report(
+                sym,
+                asset_type=self.state.asset_type,
+                analysis_data={
+                    "investment_recommendation": current_rec,
+                    # An explicit empty recommendation means this run failed to
+                    # produce one. The renderer must not silently revive the
+                    # previous run's JSON from the shared symbol directory.
+                    "current_run_only": True,
+                },
+            )
             if rendered.get("report_path"):
                 self.state.report = rendered["report_path"]
         except Exception as exc:

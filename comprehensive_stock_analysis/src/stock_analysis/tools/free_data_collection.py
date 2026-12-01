@@ -5,7 +5,7 @@ import logging
 import os
 import re
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from urllib.parse import urljoin
@@ -1894,16 +1894,20 @@ class ParallelDataCollectionTool(BaseTool):
             tasks.append(("news", FreeNewsTool()._run, {"symbol": symbol}))
 
         results: Dict[str, Any] = {}
-        with ThreadPoolExecutor(max_workers=min(len(tasks), 6)) as executor:
-            futures = {
-                executor.submit(fn, **kwargs): name for name, fn, kwargs in tasks
-            }
-            for future in as_completed(futures):
-                name = futures[future]
-                try:
-                    results[name] = future.result(timeout=30)
-                except Exception as exc:
-                    results[name] = {"error": str(exc)}
+        executor = ThreadPoolExecutor(max_workers=min(len(tasks), 6))
+        futures = {executor.submit(fn, **kwargs): name for name, fn, kwargs in tasks}
+        done, pending = wait(futures, timeout=45)
+        for future in done:
+            name = futures[future]
+            try:
+                results[name] = future.result()
+            except Exception as exc:
+                results[name] = {"error": str(exc)}
+        for future in pending:
+            name = futures[future]
+            future.cancel()
+            results[name] = {"error": "collection exceeded the 45s stage budget"}
+        executor.shutdown(wait=False, cancel_futures=True)
 
         results["symbol"] = symbol
         results["collection_timestamp"] = datetime.now().isoformat()

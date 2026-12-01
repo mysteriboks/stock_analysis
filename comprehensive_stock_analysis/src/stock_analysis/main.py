@@ -135,8 +135,8 @@ class StockAnalysisApp:
                     result.get("llm_calls") or 0,
                 )
                 _print_tool_usage(symbol, result.get("tool_usage") or {})
-                report_path = (
-                    result.get("report") or result.get("report_path")
+                report_path = result.get("report") or result.get(
+                    "report_path"
                 )  # flow returns it under "report"; accept legacy key too
                 if not report_path:
                     report_dir = (

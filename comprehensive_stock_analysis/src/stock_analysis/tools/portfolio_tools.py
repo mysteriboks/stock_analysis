@@ -63,9 +63,28 @@ class PortfolioAnalysisTool(BaseTool):
                         "error": "User-supplied weights must match "
                         "available price-data symbols"
                     }
-                portfolio_weights = {
-                    symbol: float(weights[symbol]) for symbol in available
-                }
+                # The web API validates these, but this is also a CrewAI tool
+                # agents can call directly — keep the same contract here so a
+                # negative/NaN/unnormalised dict can't silently skew metrics.
+                parsed_weights = {}
+                for symbol in available:
+                    try:
+                        w = float(weights[symbol])
+                    except (TypeError, ValueError):
+                        return {"error": f"weight for {symbol} is not numeric"}
+                    if not np.isfinite(w) or w < 0:
+                        return {
+                            "error": f"weight for {symbol} must be a "
+                            "finite non-negative number"
+                        }
+                    parsed_weights[symbol] = w
+                total_w = sum(parsed_weights.values())
+                if total_w <= 0 or abs(total_w - 1.0) > 0.01:
+                    return {
+                        "error": "User-supplied weights must sum to 1.0 "
+                        f"(got {total_w:.4f})"
+                    }
+                portfolio_weights = parsed_weights
                 allocation_method = "user_supplied"
             else:
                 portfolio_weights = mv_weights

@@ -201,7 +201,10 @@ def refresh_data_only(symbol: str, use_cache: bool = False) -> bool:
     )
     flow.state.analysis_depth = "standard"
     try:
-        flow._fetch_structured()
+        # Warm/refresh the structured cache for future analyses without
+        # replacing the chart artifact behind an already-published memo. Price
+        # and calendar rules fetch their live inputs independently below.
+        flow._fetch_structured(publish=False)
         return True
     except Exception as exc:
         _logger.warning("monitor refresh failed for %s: %s", symbol, exc)

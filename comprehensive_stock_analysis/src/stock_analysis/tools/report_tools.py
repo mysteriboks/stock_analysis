@@ -270,9 +270,10 @@ _HTML_TEMPLATE = """\
 
     {% if logo_url %}
         {# The fallback swaps in the symbol's initial if the favicon 404s.
-           Kept on one line: a newline inside the attribute is legal HTML but
-           reads as broken markup to anyone inspecting the source. #}
-        <img src="{{ logo_url }}" alt="" onerror="this.parentElement.innerHTML='<span class=&quot;logo-fallback&quot;>{{ symbol[0] }}</span>'">
+           No newline inside the attribute value — legal HTML but reads as
+           broken markup to anyone inspecting the source. #}
+        <img src="{{ logo_url }}" alt=""
+             onerror="this.outerHTML='<span class=logo-fallback>{{symbol[0]}}</span>'">
     {% else %}<span class="logo-fallback">{{ symbol[0] }}</span>{% endif %}
   </div>
   <div class="title-block">
@@ -334,7 +335,7 @@ _HTML_TEMPLATE = """\
 
     {% if inv_rec.get('time_horizon') %}
         <div class="stat"><div class="label">Time Horizon</div>
-            <div class="value">{{ inv_rec['time_horizon'] }}</div></div>
+            <div class="value">{{ time_horizon_tile }}</div></div>
     {% endif %}
 
     {% if inv_rec.get('risk_level') %}
@@ -1216,6 +1217,10 @@ def _emphasize_lead_in_labels(html: str) -> str:
 
 def _md_to_html(text: str) -> str:
     """Convert markdown to HTML."""
+    # Markdown deliberately preserves raw HTML. Agent output is untrusted, and
+    # the report also has a direct same-origin URL outside the dashboard's
+    # sandboxed iframe, so neutralize source HTML before conversion.
+    text = re.sub(r"<(?=[A-Za-z!/])[^>]*>", lambda m: html.escape(m.group(0)), text)
     try:
         import markdown
 
@@ -1237,7 +1242,6 @@ def _md_to_html(text: str) -> str:
     # Pure-Python fallback — handles the most common markdown patterns so the
     # report is still readable when the markdown library isn't installed.
     import html as _html
-    import re
 
     text = _html.escape(text)
 
@@ -1610,7 +1614,10 @@ def _logo_url(company: Dict[str, Any]) -> str:
 
 
 def render_html_report(
-    symbol: str, asset_type: str = "stock", timeframe: str = "1y"
+    symbol: str,
+    asset_type: str = "stock",
+    timeframe: str = "1y",
+    analysis_data: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Render the HTML report directly from the specialist files already on disk.
 
@@ -1620,7 +1627,10 @@ def render_html_report(
     sections from reports/{SYMBOL}/, so empty analysis_data is sufficient.
     """
     return ReportGeneratorTool()._run(
-        symbol=symbol, analysis_data="{}", timeframe=timeframe, asset_type=asset_type
+        symbol=symbol,
+        analysis_data=analysis_data or {},
+        timeframe=timeframe,
+        asset_type=asset_type,
     )
 
 
@@ -1959,7 +1969,7 @@ class ReportGeneratorTool(BaseTool):
 
         # Fall back to parsing the markdown file when the LLM didn't
         # pass structured JSON.
-        if not inv_rec:
+        if not inv_rec and not analysis_data.get("current_run_only"):
             inv_rec = self._extract_rec_from_md(symbol)
             rating = str(inv_rec.get("rating") or "").upper()
             if "BUY" in rating:
@@ -1968,6 +1978,17 @@ class ReportGeneratorTool(BaseTool):
                 rec_class = "sell"
             else:
                 rec_class = "hold"
+
+        # Tiles are stat chips, not prose. The LLM sometimes writes a full
+        # rationale into time_horizon ("3 years (revisit quarterly against
+        # ...)"), which as a tile is a paragraph squeezed into a one-line
+        # box. Keep the duration for the tile; the prose "Ratings apply
+        # over a ... horizon" sentence below still prints the full text.
+        horizon_full = str(inv_rec.get("time_horizon") or "").strip()
+        time_horizon_tile = (
+            re.split(r"[;—–(]", horizon_full, maxsplit=1)[0].strip().rstrip(".")
+            or horizon_full
+        )
 
         exec_sum = analysis_data.get("executive_summary") or {}
         if not exec_sum:
@@ -2302,6 +2323,7 @@ class ReportGeneratorTool(BaseTool):
             meta=meta,
             exec_sum=exec_sum,
             inv_rec=inv_rec,
+            time_horizon_tile=time_horizon_tile,
             rating=rating or "N/A",
             rec_class=rec_class,
             market_snap=market_snap,
