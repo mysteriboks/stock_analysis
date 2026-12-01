@@ -31,6 +31,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
           Screener
         </a>
+        <a href="#/disclosures" data-nav="disclosures" class="sb-link">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          Disclosures
+        </a>
         <a href="#/history" data-nav="history" class="sb-link">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
           History
@@ -367,6 +371,130 @@ python -m stock_analysis.quant build-snapshot</pre>
           </div>
         </section>
 
+        <!-- Disclosures -->
+        <section id="view-disclosures" class="view">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Disclosures &amp; Convergence</h1>
+              <p class="page-sub" id="disc-meta">SEC Form 4 insider flow, 13F super investors, Congressional trades, and 60-day convergence signals.</p>
+            </div>
+            <div class="tabs" id="disc-tabs">
+              <button class="tab is-active" type="button" data-disc-tab="insiders">Insiders</button>
+              <button class="tab" type="button" data-disc-tab="super_investors">Super Investors</button>
+              <button class="tab" type="button" data-disc-tab="convergence">Convergence</button>
+              <button class="tab" type="button" data-disc-tab="congress">Congress</button>
+            </div>
+          </div>
+
+          <div id="disc-tab-insiders" class="disc-panel">
+            <div class="panel screener-controls">
+              <div class="screener-filter-bar" style="border-top:none;padding-top:0">
+                <div class="field">
+                  <label for="disc-ins-symbol">Symbol</label>
+                  <input id="disc-ins-symbol" type="text" placeholder="e.g. AAPL" maxlength="10" />
+                </div>
+                <div class="field">
+                  <label for="disc-ins-role">Role</label>
+                  <select id="disc-ins-role">
+                    <option value="">All Roles</option>
+                    <option value="CEO">CEO</option>
+                    <option value="CFO">CFO</option>
+                    <option value="Officer">Officer</option>
+                    <option value="Director">Director</option>
+                    <option value="10% Owner">10% Owner</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="disc-ins-min-usd">Min Value ($)</label>
+                  <input id="disc-ins-min-usd" type="number" min="0" step="10000" placeholder="e.g. 50000" />
+                </div>
+                <label class="check screener-check">
+                  <input id="disc-ins-open-only" type="checkbox" checked />
+                  <span>Open-market P/S only</span>
+                </label>
+                <button id="disc-ins-refresh" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+              </div>
+            </div>
+            <div class="card table-card">
+              <table class="peers" id="disc-ins-table">
+                <thead><tr><th>Date</th><th>Symbol</th><th>Insider</th><th>Role</th><th>Code</th><th>Shares</th><th>Price</th><th>Value</th><th>Filing</th></tr></thead>
+                <tbody id="disc-ins-body"></tbody>
+              </table>
+            </div>
+            <div id="disc-ins-empty" class="empty-state hidden">No insider filings recorded yet. Run <code>python -m stock_analysis.quant poll-form4</code> to fetch live Form 4 filings.</div>
+          </div>
+
+          <div id="disc-tab-super_investors" class="disc-panel hidden">
+            <div class="panel">
+              <div class="panel-head"><h3>13F Consensus Buys</h3></div>
+              <p class="panel-sub">Equities with multiple curated managers initiating or adding positions in their latest quarterly 13F-HR.</p>
+              <div style="overflow-x:auto;margin-top:10px">
+                <table class="peers" id="disc-consensus-table">
+                  <thead><tr><th>Symbol</th><th>Company</th><th>Managers Buying</th><th>Total Value</th><th>Holders</th></tr></thead>
+                  <tbody id="disc-consensus-body"></tbody>
+                </table>
+              </div>
+              <div id="disc-consensus-empty" class="empty-state hidden" style="padding:24px">No 13F consensus buys synced yet. Run <code>python -m stock_analysis.quant sync-13f</code>.</div>
+            </div>
+
+            <div class="disc-mgr-grid" id="disc-mgr-grid" style="margin-top:18px"></div>
+
+            <div id="disc-mgr-detail" class="panel hidden" style="margin-top:18px">
+              <div class="panel-toolbar">
+                <div>
+                  <h3 id="disc-mgr-detail-title">Manager Holdings</h3>
+                  <p id="disc-mgr-detail-sub" class="panel-sub"></p>
+                </div>
+                <button id="disc-mgr-detail-close" type="button" class="btn btn-ghost btn-sm">Close ✕</button>
+              </div>
+              <div style="overflow-x:auto;margin-top:12px">
+                <table class="peers" id="disc-mgr-detail-table">
+                  <thead><tr><th>Symbol</th><th>Issuer</th><th>Action</th><th>QoQ Δ</th><th>Weight</th><th>Shares</th><th>Value</th></tr></thead>
+                  <tbody id="disc-mgr-detail-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div id="disc-tab-convergence" class="disc-panel hidden">
+            <div class="panel screener-controls">
+              <div class="screener-filter-bar" style="border-top:none;padding-top:0">
+                <div class="field" style="max-width:220px">
+                  <label for="disc-conv-min">Min Convergence Score</label>
+                  <select id="disc-conv-min">
+                    <option value="1">1 / 4+</option>
+                    <option value="2" selected>2 / 4+</option>
+                    <option value="3">3 / 4+</option>
+                    <option value="4">4 / 4 (All Families)</option>
+                  </select>
+                </div>
+                <button id="disc-conv-refresh" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+              </div>
+            </div>
+            <div class="card table-card">
+              <table class="peers" id="disc-conv-table">
+                <thead><tr><th>Symbol</th><th>Score</th><th>Insider</th><th>13F</th><th>Congress</th><th>Quant Top-10%</th><th>Signals</th></tr></thead>
+                <tbody id="disc-conv-body"></tbody>
+              </table>
+            </div>
+            <div id="disc-conv-empty" class="empty-state hidden">No convergence signals matched. Run <code>python -m stock_analysis.quant compute-convergence</code> after syncing data.</div>
+          </div>
+
+          <div id="disc-tab-congress" class="disc-panel hidden">
+            <div id="disc-cong-unavail" class="panel hidden">
+              <h3>Congress Tracker requires a configured data provider</h3>
+              <p class="panel-sub">Set <code>FMP_API_KEY</code> in your <code>.env</code> file to enable STOCK Act disclosures. Keyless scraping of Congressional portals is intentionally disabled.</p>
+            </div>
+            <div id="disc-cong-table-card" class="card table-card">
+              <table class="peers" id="disc-cong-table">
+                <thead><tr><th>Tx Date</th><th>Disclosed</th><th>Lag</th><th>Symbol</th><th>Member</th><th>Chamber</th><th>Type</th><th>Amount</th></tr></thead>
+                <tbody id="disc-cong-body"></tbody>
+              </table>
+            </div>
+            <div id="disc-cong-empty" class="empty-state hidden">No Congress disclosures ingested yet. Run <code>python -m stock_analysis.quant sync-congress</code>.</div>
+          </div>
+        </section>
+
         <!-- History -->
         <section id="view-history" class="view">
           <div class="page-head">
@@ -650,10 +778,18 @@ python -m stock_analysis.quant build-snapshot</pre>
                 <label for="rule-type">Condition</label>
                 <select id="rule-type"></select>
               </div>
+              <div class="field hidden" id="rule-model-field">
+                <label for="rule-model">Scoring model</label>
+                <select id="rule-model"></select>
+              </div>
               <div class="field" id="rule-threshold-field">
                 <label for="rule-threshold">Threshold <span id="rule-threshold-unit" class="muted"></span></label>
                 <input id="rule-threshold" type="number" step="any" />
               </div>
+              <label class="check hidden" id="rule-csuite-field">
+                <input id="rule-csuite" type="checkbox" />
+                <span>C-suite only (CEO/CFO)</span>
+              </label>
               <div class="field">
                 <label for="rule-cooldown">Cooldown (min)</label>
                 <input id="rule-cooldown" type="number" value="60" min="1" />

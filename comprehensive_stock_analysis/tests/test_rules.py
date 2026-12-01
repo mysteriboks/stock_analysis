@@ -267,3 +267,166 @@ class TestAlertsIntegration:
         log = db.list_alerts()
         assert len(log) == 1
         assert "recommendation changed" in log[0]["reason"]
+
+
+class TestPhaseCRules:
+    def test_score_cross_rules(self, tmp_path) -> None:
+        import json
+
+        import pandas as pd
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        from src.stock_analysis.web import db, rules
+
+        qdir = tmp_path / "quant"
+        snap_dir = qdir / "snapshots" / "daily"
+        snap_dir.mkdir(parents=True, exist_ok=True)
+        snap_path = snap_dir / "2026-12-01.parquet"
+        df = pd.DataFrame(
+            [
+                {
+                    "security_id": "id-aapl",
+                    "ticker": "AAPL",
+                    "pe_ratio": 12.0,
+                    "ev_to_ebitda": 8.0,
+                    "fcf_yield": 0.08,
+                    "roic": 0.40,
+                    "operating_margin": 0.35,
+                    "revenue_growth_1y": 0.25,
+                    "debt_to_equity": 0.2,
+                    "momentum_12m_1m": 0.30,
+                },
+                {
+                    "security_id": "id-low",
+                    "ticker": "LOWQ",
+                    "pe_ratio": 55.0,
+                    "ev_to_ebitda": 40.0,
+                    "fcf_yield": 0.01,
+                    "roic": 0.04,
+                    "operating_margin": 0.05,
+                    "revenue_growth_1y": -0.05,
+                    "debt_to_equity": 3.0,
+                    "momentum_12m_1m": -0.10,
+                },
+            ]
+        )
+        pq.write_table(pa.Table.from_pandas(df, preserve_index=False), snap_path)
+        (qdir / "snapshots" / "latest.json").write_text(
+            json.dumps({"date": "2026-12-01", "path": str(snap_path), "row_count": 2}),
+            encoding="utf-8",
+        )
+
+        rules.create_rule(
+            "AAPL",
+            "score_cross_above",
+            threshold=80.0,
+            params={"preset_id": "weighted_ranking"},
+        )
+        rules.create_rule(
+            "LOWQ",
+            "score_cross_below",
+            threshold=40.0,
+            params={"preset_id": "weighted_ranking"},
+        )
+        fired = rules.evaluate_score_rules(data_dir=qdir)
+        assert fired == 2
+        assert len(db.list_alerts()) == 2
+
+    def test_insider_buy_above_csuite_filter(self) -> None:
+        from src.stock_analysis.web import db, rules
+
+        today = datetime.now(timezone.utc).date().isoformat()
+        db.insert_insider_trades(
+            [
+                {
+                    "id": "i-dir",
+                    "accession_no": "0001-26-1",
+                    "line_no": 1,
+                    "symbol": "AAPL",
+                    "issuer_cik": "0000320193",
+                    "insider_name": "Dir A",
+                    "role_bucket": "Director",
+                    "tx_code": "P",
+                    "is_open_market": True,
+                    "shares": 1000,
+                    "price": 200.0,
+                    "usd_value": 200000.0,
+                    "tx_date": today,
+                    "filed_date": today,
+                }
+            ]
+        )
+        rules.create_rule(
+            "AAPL",
+            "insider_buy_above",
+            threshold=100000.0,
+            params={"c_suite_only": True},
+        )
+        assert rules.evaluate_insider_rules() == 0  # Director skipped when c_suite_only
+
+        db.insert_insider_trades(
+            [
+                {
+                    "id": "i-ceo",
+                    "accession_no": "0001-26-2",
+                    "line_no": 1,
+                    "symbol": "AAPL",
+                    "issuer_cik": "0000320193",
+                    "insider_name": "Tim Cook",
+                    "role_bucket": "CEO",
+                    "tx_code": "P",
+                    "is_open_market": True,
+                    "shares": 1000,
+                    "price": 200.0,
+                    "usd_value": 200000.0,
+                    "tx_date": today,
+                    "filed_date": today,
+                }
+            ]
+        )
+        assert rules.evaluate_insider_rules() == 1
+        assert "Tim Cook" in db.list_alerts()[0]["reason"]
+
+    def test_super_investor_and_convergence_rules(self) -> None:
+        from src.stock_analysis.web import db, rules
+
+        today = datetime.now(timezone.utc).date().isoformat()
+        db.upsert_super_investor_holdings(
+            [
+                {
+                    "id": "h-new",
+                    "manager_cik": "0001067983",
+                    "manager_name": "Berkshire Hathaway Inc",
+                    "report_date": "2026-09-30",
+                    "filed_date": today,
+                    "cusip": "037833100",
+                    "symbol": "AAPL",
+                    "issuer_name": "APPLE INC",
+                    "shares": 1000,
+                    "value_usd": 200000.0,
+                    "weight_pct": 2.5,
+                    "action": "new",
+                }
+            ]
+        )
+        db.upsert_convergence_signals(
+            [
+                {
+                    "id": "cv-rule",
+                    "as_of_date": today,
+                    "symbol": "AAPL",
+                    "score": 3,
+                    "insider_flag": True,
+                    "super_investor_flag": True,
+                    "congress_flag": False,
+                    "quant_flag": True,
+                }
+            ]
+        )
+        rules.create_rule("AAPL", "super_investor_new_position")
+        rules.create_rule("AAPL", "convergence_at_least", threshold=3)
+
+        assert rules.evaluate_super_investor_rules() == 1
+        assert rules.evaluate_convergence_rules() == 1
+        assert len(db.list_alerts()) == 2

@@ -146,6 +146,10 @@ scoring, full per-factor auditability (`audit_symbol()`), and side-by-side model
 (`/api/portfolio/xray`), and deterministic `{quant_data}` side-channel injection into CrewAI's
 `fundamental` and `risk` prompts (`prompt_context.py`).
 
+### 8. Regulatory Disclosures, Convergence & Factor Alerts (`quant/disclosures/`)
+
+Phase C tracks SEC Form 4 insider buys/sells (`P`/`S` open-market trades isolated from `M`/`F`/`G`/`A` compensation mechanics), quarterly 13F-HR institutional holdings with QoQ deltas and OpenFIGI CUSIP resolution (`super_investors.yaml`), provider-gated Congressional STOCK Act trades (cleanly disabled without an API key — never scraped), and a daily 60-day convergence scorer across those three disclosure families plus top-decile quantitative rank. All pipelines run outside `JobManager` with zero LLM calls, drive `#/disclosures`, `priceChart.js` price overlays, and evaluate `score_cross_*`, `insider_buy_above`, `super_investor_new_position`, and `convergence_at_least` alert rules.
+
 ## Data Flow (single analysis)
 
 ```

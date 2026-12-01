@@ -277,6 +277,14 @@ class ProviderRouter:
     def get_shareholder_returns(self, symbol: str) -> Dict[str, Any]:
         return self._try(self._fundamentals_chain(), "get_shareholder_returns", symbol)
 
+    def get_congress_trades(
+        self, symbol: Optional[str] = None, limit: int = 200
+    ) -> Dict[str, Any]:
+        """Congressional disclosures — keyed-provider only ({} when keyless)."""
+        return self._try(
+            self._fundamentals_chain(), "get_congress_trades", symbol, limit
+        )
+
     # ── introspection (GET /api/providers/status) ─────────────────────────
     def status(self) -> Dict[str, Any]:
         return {

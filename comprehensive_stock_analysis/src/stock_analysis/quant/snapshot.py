@@ -226,6 +226,18 @@ def build_snapshot(
         )
         snap_df = snap_df[liq_mask].reset_index(drop=True)
 
+    if not snap_df.empty and "ticker" in snap_df.columns:
+        try:
+            from .disclosures.form4 import compute_net_insider_buy_90d
+
+            net_insider = compute_net_insider_buy_90d(run_date)
+        except Exception as exc:
+            _logger.debug("net_insider_buy_90d skipped: %s", exc)
+            net_insider = {}
+        snap_df["net_insider_buy_90d"] = (
+            snap_df["ticker"].astype(str).str.upper().map(net_insider)
+        )
+
     daily_path = (
         _snapshots_dir(resolved_dir) / "daily" / f"{run_date.isoformat()}.parquet"
     )

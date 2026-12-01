@@ -456,6 +456,82 @@ class FMPProvider(base.ProviderBase):
             _logger.warning("FMP get_etf_holdings failed for %s: %s", symbol, exc)
             return {"error": str(exc)}
 
+    def get_congress_trades(
+        self, symbol: Optional[str] = None, limit: int = 200
+    ) -> Dict[str, Any]:
+        """Fetch Senate and House STOCK Act disclosures from FMP /stable endpoints."""
+        try:
+            trades: List[Dict[str, Any]] = []
+            endpoints = (
+                (("senate-trades", "Senate"), ("house-trades", "House"))
+                if symbol
+                else (("senate-latest", "Senate"), ("house-latest", "House"))
+            )
+            params: Dict[str, Any] = {"limit": min(int(limit), 250)}
+            if symbol:
+                params["symbol"] = symbol.upper()
+
+            for path, chamber in endpoints:
+                try:
+                    rows = self._get(path, **params)
+                except _NotInPlan:
+                    continue
+                if not isinstance(rows, list):
+                    continue
+                for r in rows:
+                    sym = str(r.get("symbol") or "").strip().upper()
+                    if not sym:
+                        continue
+                    member = (
+                        r.get("office")
+                        or " ".join(
+                            p
+                            for p in (
+                                str(r.get("firstName") or "").strip(),
+                                str(r.get("lastName") or "").strip(),
+                            )
+                            if p
+                        )
+                        or str(r.get("representative") or "").strip()
+                    )
+                    tx_date = str(r.get("transactionDate") or "")[:10]
+                    disc_date = str(r.get("disclosureDate") or tx_date or "")[:10]
+                    tx_type_raw = str(r.get("type") or "").strip().lower()
+                    if "purch" in tx_type_raw or "buy" in tx_type_raw:
+                        tx_type = "purchase"
+                    elif "sale" in tx_type_raw or "sell" in tx_type_raw:
+                        tx_type = "sale"
+                    else:
+                        tx_type = tx_type_raw or "exchange"
+                    amount = str(r.get("amount") or "").strip()
+                    did = (
+                        str(r.get("link") or "").strip()
+                        or f"{chamber}:{member}:{sym}:{tx_date}:{tx_type}:{amount}"
+                    )
+                    trades.append(
+                        {
+                            "source": self.name,
+                            "disclosure_id": did,
+                            "symbol": sym,
+                            "member": member or "Unknown",
+                            "chamber": chamber,
+                            "party": str(r.get("party") or "").strip(),
+                            "owner": str(r.get("owner") or "Self").strip(),
+                            "tx_type": tx_type,
+                            "amount_range": amount,
+                            "tx_date": tx_date,
+                            "disclosure_date": disc_date,
+                        }
+                    )
+            if not trades:
+                return {}
+            return {"trades": trades[: int(limit)], "source": self.name}
+        except _NotInPlan:
+            return {}
+        except Exception as exc:
+            _logger.warning("FMP get_congress_trades failed: %s", exc)
+            return {"error": str(exc)}
+
 
 def screener(**criteria: Any) -> List[Dict[str, Any]]:
     """Module-level (not per-symbol) screener query.

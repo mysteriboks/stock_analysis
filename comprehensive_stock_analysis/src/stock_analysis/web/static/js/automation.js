@@ -18,11 +18,16 @@ const RULE_TYPES = [
   { value: "recommendation_changed", label: "Recommendation changes", needsThreshold: false },
   { value: "confidence_dropped", label: "Confidence drops by", needsThreshold: true, unit: "(0-1)" },
   { value: "earnings_within_days", label: "Earnings within N days", needsThreshold: true, unit: "days" },
+  { value: "score_cross_above", label: "Quant score rises above", needsThreshold: true, needsModel: true, unit: "pts" },
+  { value: "score_cross_below", label: "Quant score falls below", needsThreshold: true, needsModel: true, unit: "pts" },
+  { value: "insider_buy_above", label: "Insider buy exceeds", needsThreshold: true, needsCsuite: true, unit: "$ USD" },
+  { value: "super_investor_new_position", label: "Super investor new 13F position", needsThreshold: false },
+  { value: "convergence_at_least", label: "Convergence score at least", needsThreshold: true, unit: "/ 4" },
 ];
 
 export async function loadAutomation() {
   buildScheduleForm();
-  buildRuleForm();
+  await buildRuleForm();
   $("#schedule-form").onsubmit = onCreateSchedule;
   $("#rule-form").onsubmit = onCreateRule;
   await Promise.all([loadSchedules(), loadRules()]);
@@ -114,19 +119,40 @@ async function onDeleteSchedule(id) {
 
 /* ── Rules ─────────────────────────────────────────────────────────────── */
 
-function buildRuleForm() {
+async function buildRuleForm() {
   const sel = $("#rule-type");
   sel.innerHTML = "";
   RULE_TYPES.forEach((t) => sel.append(el("option", { value: t.value }, t.label)));
+
+  const modelSel = $("#rule-model");
+  if (modelSel) {
+    modelSel.innerHTML = "";
+    try {
+      const [pResp, mResp] = await Promise.all([
+        fetchJSON("/api/screener/presets").catch(() => ({ items: [] })),
+        fetchJSON("/api/screener/models").catch(() => []),
+      ]);
+      for (const p of pResp.items || []) {
+        modelSel.append(el("option", { value: p.id }, p.name));
+      }
+      for (const m of mResp || []) {
+        modelSel.append(el("option", { value: m.id }, `${m.name} (Saved)`));
+      }
+    } catch (_) {
+      modelSel.append(el("option", { value: "weighted_ranking" }, "Weighted Ranking"));
+    }
+  }
+
   sel.onchange = syncThresholdField;
   syncThresholdField();
 }
 
 function syncThresholdField() {
-  const type = RULE_TYPES.find((t) => t.value === $("#rule-type").value);
-  const field = $("#rule-threshold-field");
-  field.classList.toggle("hidden", !type.needsThreshold);
+  const type = RULE_TYPES.find((t) => t.value === $("#rule-type").value) || RULE_TYPES[0];
+  $("#rule-threshold-field").classList.toggle("hidden", !type.needsThreshold);
   $("#rule-threshold-unit").textContent = type.unit || "";
+  $("#rule-model-field")?.classList.toggle("hidden", !type.needsModel);
+  $("#rule-csuite-field")?.classList.toggle("hidden", !type.needsCsuite);
 }
 
 async function loadRules() {
@@ -142,9 +168,14 @@ async function loadRules() {
 
 function ruleRow(r) {
   const typeInfo = RULE_TYPES.find((t) => t.value === r.rule_type);
+  const params = r.params || {};
+  const extra = [];
+  if (params.preset_id || params.model_id) extra.push(params.preset_id || params.model_id);
+  if (params.c_suite_only) extra.push("C-suite only");
+  const condText = ((typeInfo && typeInfo.label) || r.rule_type) + (extra.length ? ` (${extra.join(", ")})` : "");
   const tr = el("tr", {});
   tr.append(el("td", {}, el("div", { class: "wl-sym" }, r.symbol)));
-  tr.append(el("td", {}, (typeInfo && typeInfo.label) || r.rule_type));
+  tr.append(el("td", {}, condText));
   tr.append(el("td", { class: "num" }, r.threshold != null ? String(r.threshold) : "—"));
   tr.append(el("td", {}, r.cooldown_min + "m"));
   tr.append(el("td", {}, r.last_fired_at ? r.last_fired_at.replace("T", " ").slice(0, 19) : "Never fired"));
@@ -161,10 +192,14 @@ function ruleRow(r) {
 async function onCreateRule(ev) {
   ev.preventDefault();
   const type = RULE_TYPES.find((t) => t.value === $("#rule-type").value);
+  const params = {};
+  if (type.needsModel && $("#rule-model")?.value) params.model_id = $("#rule-model").value;
+  if (type.needsCsuite && $("#rule-csuite")?.checked) params.c_suite_only = true;
   const payload = {
     symbol: $("#rule-symbol").value.trim().toUpperCase(),
     rule_type: type.value,
     threshold: type.needsThreshold ? Number($("#rule-threshold").value) : null,
+    params,
     cooldown_min: Number($("#rule-cooldown").value) || 60,
   };
   try {
@@ -173,6 +208,7 @@ async function onCreateRule(ev) {
     });
     $("#rule-symbol").value = "";
     $("#rule-threshold").value = "";
+    if ($("#rule-csuite")) $("#rule-csuite").checked = false;
     await loadRules();
   } catch (err) {
     alert(err.message);

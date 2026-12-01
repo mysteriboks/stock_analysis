@@ -1,0 +1,49 @@
+# Curated institutional 13F-HR Super Investors tracked in Equity Lens (Phase C).
+# All CIKs are 10-digit zero-padded SEC EDGAR identifiers.
+
+managers:
+  - name: Berkshire Hathaway Inc
+    cik: "0001067983"
+    style: Concentrated Value
+  - name: Pershing Square Capital Management
+    cik: "0001336528"
+    style: Concentrated Activist Value
+  - name: Scion Asset Management
+    cik: "0001649339"
+    style: Contrarian Deep Value
+  - name: Baupost Group
+    cik: "0001061768"
+    style: Value & Special Situations
+  - name: Appaloosa LP
+    cik: "0001656456"
+    style: Opportunistic Event-Driven
+  - name: Greenlight Capital
+    cik: "0001079114"
+    style: Value Long/Short
+  - name: Third Point LLC
+    cik: "0001040273"
+    style: Event-Driven Activist
+  - name: Tiger Global Management
+    cik: "0001167483"
+    style: Technology & Growth
+  - name: Coatue Management
+    cik: "0001135730"
+    style: Technology Growth
+  - name: Duquesne Family Office
+    cik: "0001536411"
+    style: Macro & Secular Growth
+  - name: ValueAct Holdings
+    cik: "0001418814"
+    style: Constructive Activist
+  - name: Himalaya Capital Management
+    cik: "0001709323"
+    style: Long-Term Quality Value
+  - name: Akre Capital Management
+    cik: "0001112520"
+    style: Compounders
+  - name: Lone Pine Capital
+    cik: "0001061165"
+    style: Quality Growth
+  - name: Viking Global Investors
+    cik: "0001103804"
+    style: Fundamental Long/Short

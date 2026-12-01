@@ -61,6 +61,12 @@ class MarketDataProvider(Protocol):
         """
         ...
 
+    def get_congress_trades(
+        self, symbol: Optional[str] = None, limit: int = 200
+    ) -> Dict[str, Any]:
+        """Congressional STOCK Act trade disclosures (provider-gated)."""
+        ...
+
 
 class ProviderBase:
     """Shared no-op defaults so a concrete provider only needs to override
@@ -97,6 +103,11 @@ class ProviderBase:
         return {}
 
     def get_filing_sections(self, symbol: str) -> Dict[str, Any]:
+        return {}
+
+    def get_congress_trades(
+        self, symbol: Optional[str] = None, limit: int = 200
+    ) -> Dict[str, Any]:
         return {}
 
     def get_recommendation_trends(self, symbol: str) -> Dict[str, Any]:

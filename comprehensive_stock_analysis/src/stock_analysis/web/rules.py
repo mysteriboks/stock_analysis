@@ -7,10 +7,12 @@ looks identical to the built-in recommendation-flip/confidence-drop alerts —
 same log, same settings, same channels.
 """
 
+import json
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 from . import db
 
@@ -28,6 +30,12 @@ POST_RUN_RULE_TYPES = {
 # (time passes whether or not anyone runs an analysis) but need their own
 # lookup — a quote carries no earnings date.
 CALENDAR_RULE_TYPES = {"earnings_within_days"}
+SCORE_RULE_TYPES = {"score_cross_above", "score_cross_below"}
+DISCLOSURE_RULE_TYPES = {
+    "insider_buy_above",
+    "super_investor_new_position",
+    "convergence_at_least",
+}
 
 # Once earnings are N days out they stay within the window every day until they
 # happen, so a plain cooldown would re-alert daily. A day is the shortest
@@ -44,12 +52,14 @@ def create_rule(
     rule_type: str,
     threshold: Optional[float] = None,
     cooldown_min: int = 60,
+    params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     row = {
         "id": uuid.uuid4().hex,
         "symbol": symbol,
         "rule_type": rule_type,
         "threshold": threshold,
+        "params": params or {},
         "cooldown_min": cooldown_min,
         "enabled": True,
         "created_at": _now_iso(),
@@ -292,3 +302,209 @@ def evaluate_post_run_rules(
                 fired_reason = f"price {price:.2f} hit stop-loss {level:.2f}"
         if fired_reason:
             _dispatch(symbol, rule, fired_reason)
+
+
+# ── Factor & disclosure rules (Phase C, zero LLM calls) ──────────────────────
+def _resolve_rule_model(model_key: str) -> Any:
+    from ..quant.scoring.presets import get_preset, load_presets
+    from ..quant.scoring.schemas import FactorWeight, ScoringModelSpec, UniverseFilter
+
+    presets = load_presets()
+    if model_key in presets:
+        return presets[model_key]
+    saved = db.get_scoring_model(model_key)
+    if saved is not None:
+        return ScoringModelSpec(
+            id=str(saved["id"]),
+            name=str(saved["name"]),
+            description=str(saved.get("description") or ""),
+            method=str(saved["method"]),  # type: ignore[arg-type]
+            factors=[
+                FactorWeight(**f) for f in json.loads(saved.get("factors_json") or "[]")
+            ],
+            filters=[
+                UniverseFilter(**f)
+                for f in json.loads(saved.get("filters_json") or "[]")
+            ],
+            missing_policy=str(
+                saved.get("missing_policy") or "renormalize"
+            ),  # type: ignore[arg-type]
+            sector_neutral=bool(saved.get("sector_neutral")),
+        )
+    return get_preset("weighted_ranking")
+
+
+def evaluate_score_rules(data_dir: Optional[Path] = None) -> int:
+    """Evaluate enabled ``score_cross_above`` / ``score_cross_below`` rules."""
+    rules = [
+        r
+        for r in db.list_rules()
+        if r["enabled"] and r["rule_type"] in SCORE_RULE_TYPES
+    ]
+    if not rules:
+        return 0
+
+    from ..quant.scoring.engine import score_universe
+    from ..quant.snapshot import load_latest_snapshot_df
+
+    try:
+        snap_df, _meta = load_latest_snapshot_df(data_dir=data_dir)
+    except FileNotFoundError:
+        return 0
+
+    by_model: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rules:
+        if not _off_cooldown(r):
+            continue
+        p = r.get("params") or {}
+        mkey = str(p.get("model_id") or p.get("preset_id") or "weighted_ranking")
+        by_model.setdefault(mkey, []).append(r)
+
+    fired = 0
+    for mkey, group_rules in by_model.items():
+        try:
+            spec = _resolve_rule_model(mkey)
+            scored = score_universe(snap_df, spec).scored_df
+        except Exception as exc:
+            _logger.debug("Score rule evaluation skipped (%s): %s", mkey, exc)
+            continue
+        score_map = {
+            str(row["ticker"]).upper(): float(row["composite_score"])
+            for row in scored.to_dict(orient="records")
+        }
+        for rule in group_rules:
+            sym = str(rule["symbol"]).upper()
+            val = score_map.get(sym)
+            thresh = rule.get("threshold")
+            if val is None or thresh is None:
+                continue
+            if rule["rule_type"] == "score_cross_above" and val >= float(thresh):
+                _dispatch(
+                    sym,
+                    rule,
+                    f"{spec.name} score {val:.1f} >= {float(thresh):.1f}",
+                )
+                fired += 1
+            elif rule["rule_type"] == "score_cross_below" and val <= float(thresh):
+                _dispatch(
+                    sym,
+                    rule,
+                    f"{spec.name} score {val:.1f} <= {float(thresh):.1f}",
+                )
+                fired += 1
+    return fired
+
+
+def evaluate_insider_rules(since_days: int = 7) -> int:
+    """Evaluate enabled ``insider_buy_above`` rules against recent open-market buys."""
+    rules = [
+        r
+        for r in db.list_rules()
+        if r["enabled"] and r["rule_type"] == "insider_buy_above"
+    ]
+    if not rules:
+        return 0
+
+    since_iso = (date.today() - timedelta(days=int(since_days))).isoformat()
+    fired = 0
+    for rule in rules:
+        if not _off_cooldown(rule):
+            continue
+        thresh = rule.get("threshold")
+        if thresh is None:
+            continue
+        sym = str(rule["symbol"]).upper()
+        p = rule.get("params") or {}
+        csuite_only = bool(p.get("c_suite_only"))
+        trades = db.list_insider_trades(
+            symbol=sym,
+            tx_code="P",
+            open_market_only=True,
+            min_usd=float(thresh),
+            since_date=since_iso,
+            limit=50,
+        )
+        match = None
+        for t in trades:
+            if csuite_only and t.get("role_bucket") not in {"CEO", "CFO"}:
+                continue
+            match = t
+            break
+        if match is not None:
+            _dispatch(
+                sym,
+                rule,
+                f"insider open-market buy ${float(match['usd_value']):,.0f} "
+                f"by {match['insider_name']} ({match['role_bucket']})",
+            )
+            fired += 1
+    return fired
+
+
+def evaluate_super_investor_rules(since_days: int = 60) -> int:
+    """Evaluate enabled ``super_investor_new_position`` rules."""
+    rules = [
+        r
+        for r in db.list_rules()
+        if r["enabled"] and r["rule_type"] == "super_investor_new_position"
+    ]
+    if not rules:
+        return 0
+
+    since_iso = (date.today() - timedelta(days=int(since_days))).isoformat()
+    fired = 0
+    for rule in rules:
+        if not _off_cooldown(rule):
+            continue
+        sym = str(rule["symbol"]).upper()
+        p = rule.get("params") or {}
+        mgr_cik = p.get("manager_cik")
+        rows = db.list_super_investor_holdings(
+            manager_cik=mgr_cik,
+            symbol=sym,
+            actions=["new"],
+            since_filed_date=since_iso,
+            limit=20,
+        )
+        if rows:
+            top = rows[0]
+            _dispatch(
+                sym,
+                rule,
+                f"{top['manager_name']} disclosed new 13F position "
+                f"({top['weight_pct']:.2f}% weight)",
+            )
+            fired += 1
+    return fired
+
+
+def evaluate_convergence_rules() -> int:
+    """Evaluate enabled ``convergence_at_least`` rules against latest signals."""
+    rules = [
+        r
+        for r in db.list_rules()
+        if r["enabled"] and r["rule_type"] == "convergence_at_least"
+    ]
+    if not rules:
+        return 0
+
+    signals = db.list_convergence_signals(min_score=1, limit=2000)
+    by_sym = {str(s["symbol"]).upper(): s for s in signals}
+    fired = 0
+    for rule in rules:
+        if not _off_cooldown(rule):
+            continue
+        thresh = rule.get("threshold")
+        if thresh is None:
+            continue
+        sym = str(rule["symbol"]).upper()
+        sig = by_sym.get(sym)
+        if sig and int(sig["score"]) >= int(float(thresh)):
+            _dispatch(
+                sym,
+                rule,
+                f"convergence score reached {sig['score']}/4 "
+                f"(>= {int(float(thresh))})",
+            )
+            fired += 1
+    return fired

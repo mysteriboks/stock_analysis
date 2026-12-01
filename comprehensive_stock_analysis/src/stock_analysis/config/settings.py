@@ -195,6 +195,13 @@ class Settings(BaseSettings):
     )
     sec_rate_limit_rps: float = Field(8.0, validation_alias="SEC_RATE_LIMIT_RPS")
 
+    # ── Disclosures & convergence (Phase C) ───────────────────────────────────
+    form4_poll_minutes: int = Field(10, validation_alias="FORM4_POLL_MINUTES")
+    openfigi_api_key: str = Field("", validation_alias="OPENFIGI_API_KEY")
+    quant_convergence_model: str = Field(
+        "zscore_composite", validation_alias="QUANT_CONVERGENCE_MODEL"
+    )
+
     # ── Validators ────────────────────────────────────────────────────────────
 
     @field_validator(

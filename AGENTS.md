@@ -118,7 +118,7 @@ A local single-user interface in `src/stock_analysis/web/` — FastAPI backend +
 
 #### Persistence
 
-`web/db.py` is a **SQLite** store at `data/app.db` (WAL mode, `busy_timeout=5000`) — tables: `watchlist`, `jobs`, `rec_history`, `alerts_log`, `settings_kv`, `schedules`, `rules`, `transactions`, `scoring_models`. It is the source of truth; in-memory structures are derived. On startup the FastAPI `lifespan` hook runs `manager.recover()` (resumes jobs still queued when the process last stopped, marks orphaned `running` rows) and a best-effort `backfill_rec_history()` (idempotent; never blocks startup), then `scheduler.start()` / `scheduler.stop()` on shutdown.
+`web/db.py` is a **SQLite** store at `data/app.db` (WAL mode, `busy_timeout=5000`) — tables: `watchlist`, `jobs`, `rec_history`, `alerts_log`, `settings_kv`, `schedules`, `rules`, `transactions`, `scoring_models`, `insider_trades`, `cusip_ticker_cache`, `super_investor_holdings`, `congress_trades`, `convergence_signals`. It is the source of truth; in-memory structures are derived. On startup the FastAPI `lifespan` hook runs `manager.recover()` (resumes jobs still queued when the process last stopped, marks orphaned `running` rows) and a best-effort `backfill_rec_history()` (idempotent; never blocks startup), then `scheduler.start()` / `scheduler.stop()` on shutdown.
 
 #### Portfolio
 
@@ -138,16 +138,24 @@ A local single-user interface in `src/stock_analysis/web/` — FastAPI backend +
 - CRUD on `/api/screener/models` persisted in `scoring_models` (all metric IDs validated against `config/metrics.yaml`).
 - Windowed virtual table in vanilla JS (`screener.js`), 150 ms debounced weight sliders, right-hand Score Audit Drawer, Compare Mode, and `+ Watch` / `Analyze` quick actions.
 
+#### Disclosures & Convergence (`#/disclosures`)
+
+`web/routes/disclosures.py` + `static/js/disclosures.js` surface Form 4 insiders, 13F super investors, provider-gated Congress STOCK Act trades, and 60-day multi-family convergence signals:
+
+- `GET /api/disclosures/insiders`, `GET /api/disclosures/super-investors`, `GET /api/disclosures/super-investors/{cik}`, `GET /api/disclosures/congress` (`available: false` when keyless), `GET /api/disclosures/convergence`, and `GET /api/disclosures/{symbol}/timeline`.
+- `priceChart.js` + `dashboard.js` render toggleable Insider Buy/Sell and Congress scatter overlays on single-stock Overview charts.
+
 #### Automation
 
 `web/scheduler.py` (APScheduler `BackgroundScheduler`) + `web/rules.py`, CRUD at `/api/schedules` and `/api/rules` (`routes/automation.py`), UI in `static/js/automation.js`.
 
-- **Schedules**: cron-based re-analysis. SQLite is the source of truth; **APScheduler is a stateless executor reloaded on restart**. A schedule fires either a full analysis (queued through the existing single-worker `JobManager` with `origin="scheduled"`) or a `monitor_only` data-only refresh (`_fetch_structured()` directly — **zero LLM calls**). An optional `daily_llm_call_cap` (in `settings_kv`) throttles scheduled-origin runs only.
-- **Rules**, two families with different evaluation points:
-  - *Price* (`price_above`, `price_below`, `pct_move_day`) — evaluated by a periodic quote-poll job (every 15 min via `ROUTER`), with per-rule cooldown.
+- **Schedules**: cron-based re-analysis. SQLite is the source of truth; **APScheduler is a stateless executor reloaded on restart**. A schedule fires either a full analysis (queued through the existing single-worker `JobManager` with `origin="scheduled"`) or a `monitor_only` data-only refresh (`_fetch_structured()` directly — **zero LLM calls**). An optional `daily_llm_call_cap` (in `settings_kv`) throttles scheduled-origin runs only. Internal non-LLM quant/disclosure jobs (`_internal_quant_snapshot`, `_internal_form4_poll`, `_internal_disclosures_daily`) also run on the scheduler outside `JobManager`.
+- **Rules**, four families with different evaluation points (`rules.params` JSON carries optional parameters):
+  - *Price* (`price_above`, `price_below`, `pct_move_day`) — evaluated by the 15-min quote-poll job via `ROUTER`, with per-rule cooldown.
   - *Post-run* (`target_price_hit`, `stop_loss_hit`, `recommendation_changed`, `confidence_dropped`) — evaluated from `alerts.check_and_dispatch` right after an analysis completes.
-  - Both dispatch through the existing `alerts.py` email/webhook/log machinery.
-  - *Calendar* (`earnings_within_days`) — evaluated by the periodic poll through `ROUTER.get_calendar`, with a 24-hour minimum effective cooldown so an approaching date does not alert every 15 minutes.
+  - *Calendar* (`earnings_within_days`) — evaluated by the periodic poll through `ROUTER.get_calendar`, with a 24-hour minimum effective cooldown.
+  - *Factor & Disclosure* (`score_cross_above`, `score_cross_below`, `insider_buy_above`, `super_investor_new_position`, `convergence_at_least`) — evaluated with zero LLM calls after nightly snapshots and Form 4 / 13F / convergence pipelines.
+  - All dispatch through the existing `alerts.py` email/webhook/log machinery.
 - `GET /api/providers/status` (`routes/providers.py`) reports which of FMP / Polygon / yfinance are configured.
 
 **Tests**: `tests/test_web_*.py` use FastAPI `TestClient` with `analyze_stock` mocked. The shared autouse fixture redirects both report and data output to per-test temporary directories and disables live Redis by default, so tests never consume developer reports/cache entries or write into the real `reports/` and `data/` trees. Tests that exercise Redis replace the disabled client with an explicit mock.
@@ -184,6 +192,7 @@ A non-CrewAI library under `src/stock_analysis/quant/` maintains a local Parquet
 - `metrics.py` / `forensics.py` — computes 107 metrics across 8 categories (`config/metrics.yaml`) plus auditable Piotroski F-Score, Altman Z-Score, and Beneish M-Score.
 - `quality.py` / `snapshot.py` / `pipeline.py` — validates daily snapshots and atomically updates `snapshots/latest.json` + `quant.duckdb` views only on gate pass (preserving prior `latest.json` and logging to `alerts_log` on failure). Scheduled nightly via `web/scheduler.py` (`_internal_quant_snapshot`, zero LLM calls) and surfaced on reports/Overview via `get_symbol_snapshot()`.
 - `scoring/` (`schemas.py`, `normalize.py`, `presets.py`, `engine.py`, `prompt_context.py`) — pure NumPy/pandas multi-factor scoring engine supporting all 9 presets (`config/scoring_presets.yaml`), mid-rank percentiles, ±3σ winsorized Z-scores, 2-digit SIC sector-neutral normalization, strict filter-before-normalization, missing-data policies (`renormalize` / `exclude`), per-metric `audit_symbol()` breakdown, `compare_models()`, and CrewAI `{quant_data}` injection via `build_quant_prompt_block()`.
+- `disclosures/` (`form4.py`, `openfigi.py`, `form13f.py`, `congress.py`, `convergence.py`, `pipeline.py`) — Form 4 XML parser/poller (`P`/`S` open-market filter + 90-day net insider buy wired into `snapshot.py`), OpenFIGI CUSIP→ticker SQLite cache, 13F-HR Super Investor QoQ tracker (`config/super_investors.yaml`), provider-gated Congress STOCK Act sync (`get_congress_trades`, `{}` when keyless), and 60-day 4-family convergence scorer (`poll-form4`, `sync-13f`, `sync-congress`, `compute-convergence` CLI commands).
 
 Output paths are **anchored to the project root** (`settings.PROJECT_ROOT`): `REPORT_OUTPUT_DIR`, `DATA_OUTPUT_DIR`, `QUANT_DATA_DIR`, and `CREW_LOG_FILE` resolve relative values against the project directory regardless of cwd.
 
@@ -211,6 +220,9 @@ All runtime settings live in `config/settings.py` as a Pydantic `BaseSettings` c
 | `QUANT_UNIVERSE_EXCHANGES` | `Nasdaq,NYSE,NYSE American,Cboe` | Exchange filter when `QUANT_UNIVERSE_INDICES` is empty |
 | `QUANT_SNAPSHOT_CRON` | `30 17 * * 1-5` | Nightly quant snapshot schedule (`America/New_York`) |
 | `SEC_RATE_LIMIT_RPS` | `8.0` | SEC EDGAR token-bucket ceiling (max 10 req/s) |
+| `FORM4_POLL_MINUTES` | `10` | Interval (minutes) for EDGAR Form 4 Atom feed polling |
+| `OPENFIGI_API_KEY` | — | Optional OpenFIGI API key for higher 13F CUSIP batch limits |
+| `QUANT_CONVERGENCE_MODEL` | `zscore_composite` | Default scoring preset used for top-decile convergence checks |
 | `DEBUG` | `false` | Debug mode flag |
 
 ### Docker

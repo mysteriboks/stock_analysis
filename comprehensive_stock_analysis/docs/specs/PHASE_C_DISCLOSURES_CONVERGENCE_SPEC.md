@@ -1,6 +1,6 @@
 # Phase C Spec — Regulatory Trackers, Overlays, Convergence & Factor Alerts
 
-**Status:** Draft (Ready for Approval)  
+**Status:** Complete  
 **Prepared:** 2026-12-01  
 **Parent plan:** [QUANT_ENHANCEMENT_PLAN.md](../QUANT_ENHANCEMENT_PLAN.md), [QUANT_TECH_STACK.md](../QUANT_TECH_STACK.md)  
 **Prerequisite:** Phase A & Phase B complete (`data/quant/` live 495-stock snapshot + `quant/scoring/` + `#/screener` live)

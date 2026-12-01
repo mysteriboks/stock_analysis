@@ -4,6 +4,7 @@ import { initAnalyzeForm, refreshSymbol } from "./analyze.js";
 import { renderReport, downloadReportPdf } from "./dashboard.js";
 import { loadHistory } from "./history.js";
 import { loadScreener } from "./screener.js";
+import { loadDisclosures } from "./disclosures.js";
 import { loadScorecard } from "./scorecard.js";
 import { loadWatchlist } from "./watchlist.js";
 import { loadPortfolio } from "./portfolio.js";
@@ -13,7 +14,8 @@ import { loadAutomation } from "./automation.js";
 import { initSettings } from "./settings.js";
 
 const VIEWS = {
-  new: "view-new", report: "view-report", screener: "view-screener", history: "view-history",
+  new: "view-new", report: "view-report", screener: "view-screener", disclosures: "view-disclosures",
+  history: "view-history",
   scorecard: "view-scorecard",
   watchlist: "view-watchlist", portfolio: "view-portfolio", compare: "view-compare",
   alerts: "view-alerts", automation: "view-automation",
@@ -31,6 +33,7 @@ function route() {
   const [view, arg] = (location.hash || "#/new").slice(2).split("/");
   if (view === "report" && arg) { showView("report"); renderReport(arg); }
   else if (view === "screener") { showView("screener"); loadScreener(); }
+  else if (view === "disclosures") { showView("disclosures"); loadDisclosures(); }
   else if (view === "history") { showView("history"); loadHistory(); }
   else if (view === "scorecard") { showView("scorecard"); loadScorecard(); }
   else if (view === "watchlist") { showView("watchlist"); loadWatchlist(); }
