@@ -1,0 +1,106 @@
+# Canonical financial line items mapped to ordered XBRL tag aliases (us-gaap / dei).
+# First matching tag with valid data wins.
+
+duration_items:
+  revenue:
+    - RevenueFromContractWithCustomerExcludingAssessedTax
+    - Revenues
+    - SalesRevenueNet
+    - RevenueFromContractWithCustomerIncludingAssessedTax
+    - InterestAndDividendIncomeOperating
+  cost_of_revenue:
+    - CostOfGoodsAndServicesSold
+    - CostOfRevenue
+    - CostOfGoodsSold
+  gross_profit:
+    - GrossProfit
+  operating_income:
+    - OperatingIncomeLoss
+  ebit:
+    - OperatingIncomeLoss
+    - IncomeLossFromContinuingOperationsBeforeInterestAndTaxes
+  interest_expense:
+    - InterestExpense
+    - InterestExpenseDebt
+    - InterestIncomeExpenseNet
+  pretax_income:
+    - IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest
+    - IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments
+  income_tax:
+    - IncomeTaxExpenseBenefit
+  net_income:
+    - NetIncomeLoss
+    - ProfitLoss
+    - NetIncomeLossAvailableToCommonStockholdersBasic
+  sga_expense:
+    - SellingGeneralAndAdministrativeExpense
+    - GeneralAndAdministrativeExpense
+  rd_expense:
+    - ResearchAndDevelopmentExpense
+  depreciation_amortization:
+    - DepreciationDepletionAndAmortization
+    - DepreciationAndAmortization
+    - Depreciation
+  operating_cash_flow:
+    - NetCashProvidedByUsedInOperatingActivities
+    - NetCashProvidedByUsedInOperatingActivitiesContinuingOperations
+  capex:
+    - PaymentsToAcquirePropertyPlantAndEquipment
+    - PaymentsToAcquireProductiveAssets
+  dividends_paid:
+    - PaymentsOfDividendsCommonStock
+    - PaymentsOfDividends
+  share_repurchases:
+    - PaymentsForRepurchaseOfCommonStock
+  eps_diluted:
+    - EarningsPerShareDiluted
+  eps_basic:
+    - EarningsPerShareBasic
+
+instant_items:
+  cash_and_equivalents:
+    - CashAndCashEquivalentsAtCarryingValue
+    - CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents
+  short_term_investments:
+    - ShortTermInvestments
+    - MarketableSecuritiesCurrent
+  accounts_receivable:
+    - AccountsReceivableNetCurrent
+    - ReceivablesNetCurrent
+  inventory:
+    - InventoryNet
+    - Inventories
+  current_assets:
+    - AssetsCurrent
+  ppe_net:
+    - PropertyPlantAndEquipmentNet
+  goodwill:
+    - Goodwill
+  intangibles:
+    - IntangibleAssetsNetExcludingGoodwill
+    - FiniteLivedIntangibleAssetsNet
+  total_assets:
+    - Assets
+  accounts_payable:
+    - AccountsPayableCurrent
+  short_term_debt:
+    - ShortTermBorrowings
+    - DebtCurrent
+    - LongTermDebtCurrent
+  current_liabilities:
+    - LiabilitiesCurrent
+  long_term_debt:
+    - LongTermDebtNoncurrent
+    - LongTermDebt
+    - LongTermDebtAndCapitalLeaseObligations
+  total_liabilities:
+    - Liabilities
+  retained_earnings:
+    - RetainedEarningsAccumulatedDeficit
+  stockholders_equity:
+    - StockholdersEquity
+    - StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest
+  shares_outstanding:
+    - CommonStockSharesOutstanding
+    - EntityCommonStockSharesOutstanding
+    - WeightedAverageNumberOfDilutedSharesOutstanding

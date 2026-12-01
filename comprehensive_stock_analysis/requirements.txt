@@ -43,6 +43,9 @@ redis>=5.0.0
 fastapi>=0.110.0
 uvicorn[standard]>=0.27.0
 apscheduler>=3.10.0  # in-process scheduler for watchlist re-analysis + alert rules
+# Quant analytical store (Parquet + DuckDB)
+duckdb>=1.1.0
+pyarrow>=17.0.0
 
 # Development and testing
 pytest>=7.4.0

@@ -86,7 +86,9 @@ function buildDashboard() {
   destroyCharts();
   chartDefaults();
 
-  if (chart.data_fetched_at) host.append(freshnessChip(chart.data_fetched_at));
+  if (chart.data_fetched_at || chart.quant_freshness || chart.quant_forensics) {
+    host.append(freshnessChip(chart.data_fetched_at, chart.quant_freshness, chart.quant_forensics));
+  }
   if (rec && rec.recommendation) host.append(recBanner(rec));
   // What the company is and where the stock stands, before any chart. Reading
   // six numeric tiles and a price line should not be the only way to find out
@@ -146,10 +148,30 @@ function skeleton() {
 
 const deltaCls = (v) => (v == null ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "");
 
-function freshnessChip(iso) {
-  const ago = timeAgo(iso);
-  return el("div", { class: "freshness-row" },
-    el("span", { class: "chip" }, `Data as of ${ago || (iso || "").replace("T", " ")}`));
+function freshnessChip(iso, qFresh, qFor) {
+  const chips = [];
+  if (iso) {
+    const ago = timeAgo(iso);
+    chips.push(el("span", { class: "chip" }, `Data as of ${ago || (iso || "").replace("T", " ")}`));
+  }
+  if (qFresh && qFresh.price_as_of) {
+    chips.push(el("span", { class: "chip" }, `Price as of ${qFresh.price_as_of}`));
+  }
+  if (qFresh && qFresh.latest_filing_date) {
+    chips.push(el("span", { class: "chip" }, `Latest filing ${qFresh.latest_filing_date}`));
+  }
+  if (qFor) {
+    if (qFor.piotroski_f != null) {
+      chips.push(el("span", { class: "chip" }, `Piotroski F: ${qFor.piotroski_f}/9`));
+    }
+    if (qFor.altman_z != null) {
+      chips.push(el("span", { class: "chip" }, `Altman Z: ${fmtNum(qFor.altman_z, 2)}`));
+    }
+    if (qFor.beneish_m != null) {
+      chips.push(el("span", { class: "chip" }, `Beneish M: ${fmtNum(qFor.beneish_m, 2)}`));
+    }
+  }
+  return el("div", { class: "freshness-row" }, ...chips);
 }
 
 function recBanner(rec) {

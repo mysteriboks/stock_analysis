@@ -34,6 +34,17 @@ _logger = logging.getLogger(__name__)
 _scheduler: Optional[BackgroundScheduler] = None
 _QUOTE_POLL_JOB_ID = "_internal_quote_poll"
 _QUOTE_POLL_MINUTES = 15
+_QUANT_SNAPSHOT_JOB_ID = "_internal_quant_snapshot"
+
+
+def _run_quant_snapshot() -> None:
+    """Internal nightly job (no LLM calls): updates the quant Parquet store."""
+    try:
+        from ..quant.pipeline import run_pipeline
+
+        run_pipeline(incremental=True)
+    except Exception as exc:
+        _logger.warning("quant snapshot job failed: %s", exc)
 
 
 def _poll_price_rules() -> None:
@@ -85,6 +96,21 @@ def start() -> None:
         id=_QUOTE_POLL_JOB_ID,
         replace_existing=True,
     )
+    from ..config.settings import settings
+
+    if settings.quant_enabled:
+        try:
+            _scheduler.add_job(
+                _run_quant_snapshot,
+                trigger=CronTrigger.from_crontab(
+                    settings.quant_snapshot_cron, timezone="America/New_York"
+                ),
+                id=_QUANT_SNAPSHOT_JOB_ID,
+                replace_existing=True,
+                misfire_grace_time=3600,
+            )
+        except Exception as exc:
+            _logger.warning("quant snapshot cron invalid (%s)", exc)
     _logger.info(
         "scheduler started with %d enabled schedule(s)", len(db.list_schedules())
     )

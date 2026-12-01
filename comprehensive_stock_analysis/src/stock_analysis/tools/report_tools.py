@@ -283,7 +283,8 @@ _HTML_TEMPLATE = """\
     <div
     class="subtitle">
         {{ "ETF Research Report" if asset_type == "etf" else "Equity Research Report" }}
-    {% if price_as_of %} &bull; Prices as of {{ price_as_of }}{% endif %}</div>
+    {% if price_as_of %} &bull; Prices as of {{ price_as_of }}{% endif %}
+    {% if latest_filing_date %} &bull; Filings as of {{ latest_filing_date }}{% endif %}</div>
   </div>
 </div>
 <div class="chips">
@@ -294,6 +295,9 @@ _HTML_TEMPLATE = """\
   {% endif %}
   <span class="chip">Timeframe: {{ timeframe }}</span>
   <span class="chip">{{ "ETF" if asset_type == "etf" else "Stock" }}</span>
+  {% for label, value in quant_forensics %}
+  <span class="chip">{{ label }}: {{ value }}</span>
+  {% endfor %}
 </div>
 
 {% if key_stats %}
@@ -763,7 +767,7 @@ _HTML_TEMPLATE = """\
   </tbody>
 </table>
 {% if inv_rec and inv_rec.get('time_horizon') %}
-<p class="meta">Ratings apply over a horizon of {{ inv_rec['time_horizon']|lower }}.</p>
+<p class="meta">Ratings apply over a {{ inv_rec['time_horizon'] }} horizon.</p>
 {% endif %}
 
 {% if valuation_method %}
@@ -2288,6 +2292,30 @@ class ReportGeneratorTool(BaseTool):
         _write_run_report(symbol, consolidated_gaps)
         detail_sections: List[Tuple[str, str, Any]] = []
 
+        quant_forensics: List[Tuple[str, str]] = []
+        latest_filing_date: Optional[str] = None
+        quant_price_date: Optional[str] = None
+        if settings.quant_enabled:
+            try:
+                from ..quant.snapshot import get_symbol_snapshot
+
+                qsnap = get_symbol_snapshot(symbol)
+            except Exception:
+                qsnap = None
+            if qsnap:
+                q_for = qsnap.get("forensics") or {}
+                if q_for.get("piotroski_f") is not None:
+                    quant_forensics.append(
+                        ("Piotroski F", f"{int(q_for['piotroski_f'])}/9")
+                    )
+                if q_for.get("altman_z") is not None:
+                    quant_forensics.append(("Altman Z", f"{q_for['altman_z']:.2f}"))
+                if q_for.get("beneish_m") is not None:
+                    quant_forensics.append(("Beneish M", f"{q_for['beneish_m']:.2f}"))
+                q_fresh = qsnap.get("freshness") or {}
+                latest_filing_date = q_fresh.get("latest_filing_date")
+                quant_price_date = q_fresh.get("price_as_of")
+
         html = template.render(
             symbol=symbol.upper(),
             generated_at=datetime.now().strftime("%Y-%m-%d %H:%M UTC"),
@@ -2299,8 +2327,10 @@ class ReportGeneratorTool(BaseTool):
                 f"{(snap.get('price_basis') or 'close').lower()} "
                 f"{str(snap['price_date'])[:10]}"
                 if (snap := (chart_data.get("snapshot") or {})).get("price_date")
-                else None
+                else quant_price_date
             ),
+            latest_filing_date=latest_filing_date,
+            quant_forensics=quant_forensics,
             timeframe=timeframe,
             asset_type=asset_type,
             company_name=company.get("name"),
