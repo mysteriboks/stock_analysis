@@ -140,4 +140,4 @@ The local design keeps the seams where the PRD stack plugs in:
 | 3 | Unused Postgres service | **Keep** the `db` service in `docker-compose.yml` for optional Phase F. |
 | 4 | Docker base image | **Bump to `python:3.12-slim`** as part of Phase A setup. |
 
-Data and scope decisions (keyless-only, NASDAQ-first universe, Congress tracker gated on a paid provider, `{quant_data}` CrewAI integration, OpenRouter Flash-class NL model, phase order A → E) are recorded in [QUANT_ENHANCEMENT_PLAN.md](QUANT_ENHANCEMENT_PLAN.md) section 12.
+Data and scope decisions (keyless-only, S&P 500 + Nasdaq-100 initial universe, Congress tracker gated on a paid provider, `{quant_data}` CrewAI integration, OpenRouter Flash-class NL model, phase order A → E) are recorded in [QUANT_ENHANCEMENT_PLAN.md](QUANT_ENHANCEMENT_PLAN.md) section 12.

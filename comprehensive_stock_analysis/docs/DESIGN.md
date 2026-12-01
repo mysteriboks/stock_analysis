@@ -123,6 +123,18 @@ state; the job's final status is derived from whether the analysis actually comp
 from whether cancellation was requested, so a race between "cancel" and "finished" can never
 mislabel a successful report as aborted.
 
+### 6. Quant Analytical Store (`quant/`)
+
+A non-CrewAI sidecar under `src/stock_analysis/quant/` stores multi-ticker universe history as
+Parquet under `data/quant/` (queried via DuckDB in `quant.duckdb`), keeping SQLite (`data/app.db`)
+focused on app state. The initial universe targets S&P 500 + Nasdaq-100 common equities
+(`QUANT_UNIVERSE_INDICES=SP500,NDX`) with a fallback constituent seed and exchange-wide filtering
+available via configuration. Historical SEC XBRL facts are accessed solely through
+`facts_as_of()` using conservative D+1 visibility (`filed < as_of_date`) to prevent look-ahead
+and restatement leakage. The nightly pipeline (`_internal_quant_snapshot`) runs in
+`web/scheduler.py` outside `JobManager`, makes zero LLM calls, and publishes `snapshots/latest.json`
+atomically only when all data-quality gates pass.
+
 ## Data Flow (single analysis)
 
 ```

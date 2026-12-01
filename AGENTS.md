@@ -164,7 +164,18 @@ Tools in `tools/`:
 - `_svg_charts.py` — dependency-free inline SVG line/bar charts
 - `report_tools.py` — Jinja2 HTML reports with SVG charts, keyless company logo (Google favicon service), chart data from `{SYM}_chart_data.json` (guarded live fallback); `render_html_report()` is the deterministic LLM-free entry point
 
-Output paths are **anchored to the project root** (`settings.PROJECT_ROOT`): `REPORT_OUTPUT_DIR`, `DATA_OUTPUT_DIR`, and `CREW_LOG_FILE` resolve relative values against the project directory regardless of cwd.
+### Quant Analytical Store (`quant/`)
+
+A non-CrewAI library under `src/stock_analysis/quant/` maintains a local Parquet + DuckDB analytical sidecar under `QUANT_DATA_DIR` (`data/quant/`), CLI-accessible via `python -m stock_analysis.quant` (`build-universe`, `backfill-facts`, `backfill-prices`, `build-snapshot`, `status`):
+
+- `sec_client.py` — `SecClient` token-bucket limiter (`SEC_RATE_LIMIT_RPS`, default 8.0) over `tools._http.SESSION` with compliant `User-Agent` and 429/5xx retries.
+- `universe.py` — builds `security_master.parquet`, defaulting to S&P 500 + Nasdaq-100 (`QUANT_UNIVERSE_INDICES=SP500,NDX`) with `config/universe_seed.json` fallback and optional exchange-wide fallback via `QUANT_UNIVERSE_EXCHANGES`, preserving `security_id` UUIDs across renames and inactive delistings.
+- `sec_facts.py` / `ttm.py` — normalizes SEC XBRL `companyfacts` into `facts/cik=<CIK>.parquet`. `facts_as_of()` is the sole read path enforcing conservative D+1 visibility (`filed < as_of_date`) and restatement isolation; `compute_ttm()` stitches 4 quarters (deriving Q4 from FY − Q1..Q3 when needed) via `config/xbrl_tags.yaml`.
+- `prices.py` — chunked `yfinance` default (plus `PolygonProvider.get_grouped_daily` when keyed) writing yearly `prices/year=<YYYY>.parquet` partitions and `corp_actions.parquet`.
+- `metrics.py` / `forensics.py` — computes 107 metrics across 8 categories (`config/metrics.yaml`) plus auditable Piotroski F-Score, Altman Z-Score, and Beneish M-Score.
+- `quality.py` / `snapshot.py` / `pipeline.py` — validates daily snapshots and atomically updates `snapshots/latest.json` + `quant.duckdb` views only on gate pass (preserving prior `latest.json` and logging to `alerts_log` on failure). Scheduled nightly via `web/scheduler.py` (`_internal_quant_snapshot`, zero LLM calls) and surfaced on reports/Overview via `get_symbol_snapshot()`.
+
+Output paths are **anchored to the project root** (`settings.PROJECT_ROOT`): `REPORT_OUTPUT_DIR`, `DATA_OUTPUT_DIR`, `QUANT_DATA_DIR`, and `CREW_LOG_FILE` resolve relative values against the project directory regardless of cwd.
 
 ### Configuration
 
@@ -184,6 +195,12 @@ All runtime settings live in `config/settings.py` as a Pydantic `BaseSettings` c
 | `*_ENABLED` flags (e.g. `SEC_EDGAR_ENABLED`) | `true` | Toggle individual data sources on/off |
 | `WEB_HOST` / `WEB_PORT` | `127.0.0.1` / `8000` | Local web UI bind address |
 | `CREW_LOG_FILE` | `logs/crew_output.log` | Persistent crew execution log |
+| `QUANT_ENABLED` | `true` | Enable nightly quant pipeline job and report forensic/freshness enrichment |
+| `QUANT_DATA_DIR` | `data/quant` | Quant Parquet + DuckDB sidecar directory (anchored to `PROJECT_ROOT`) |
+| `QUANT_UNIVERSE_INDICES` | `SP500,NDX` | Comma-separated index constituents; leave empty for `QUANT_UNIVERSE_EXCHANGES` |
+| `QUANT_UNIVERSE_EXCHANGES` | `Nasdaq,NYSE,NYSE American,Cboe` | Exchange filter when `QUANT_UNIVERSE_INDICES` is empty |
+| `QUANT_SNAPSHOT_CRON` | `30 17 * * 1-5` | Nightly quant snapshot schedule (`America/New_York`) |
+| `SEC_RATE_LIMIT_RPS` | `8.0` | SEC EDGAR token-bucket ceiling (max 10 req/s) |
 | `DEBUG` | `false` | Debug mode flag |
 
 ### Docker

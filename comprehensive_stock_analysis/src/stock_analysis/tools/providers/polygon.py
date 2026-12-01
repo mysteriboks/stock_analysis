@@ -115,3 +115,35 @@ class PolygonProvider(base.ProviderBase):
         except Exception as exc:
             _logger.warning("Polygon get_batch_quotes failed: %s", exc)
             return {}
+
+    def get_grouped_daily(self, trade_date: str) -> Dict[str, Any]:
+        """Fetch OHLCV bars for all US tickers on *trade_date* (YYYY-MM-DD)."""
+        try:
+            data = self._get(
+                f"/v2/aggs/grouped/locale/us/market/stocks/{trade_date}",
+                adjusted="true",
+            )
+            results = (data or {}).get("results") or []
+            if not results:
+                return {}
+            bars: Dict[str, Dict[str, Any]] = {}
+            for r in results:
+                sym = r.get("T")
+                close = r.get("c")
+                if not sym or close is None:
+                    continue
+                bars[str(sym)] = {
+                    "date": trade_date,
+                    "open": r.get("o"),
+                    "high": r.get("h"),
+                    "low": r.get("l"),
+                    "close": close,
+                    "adj_close": close,
+                    "volume": r.get("v"),
+                }
+            return {"date": trade_date, "bars": bars, "source": self.name}
+        except Exception as exc:
+            _logger.warning(
+                "Polygon get_grouped_daily failed for %s: %s", trade_date, exc
+            )
+            return {"error": str(exc)}

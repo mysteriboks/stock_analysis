@@ -1,0 +1,876 @@
+# Quant Metric Registry (Phase A — 107 metrics across 8 categories)
+# Categories: valuation, profitability, growth, financial_health, dividends,
+# technicals, metadata, line_items
+
+metrics:
+  # ── Valuation (15) ──────────────────────────────────────────────────────────
+  - id: pe_ratio
+    label: Price / Earnings (TTM)
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Market Cap / Net Income (TTM)
+    inapplicable_sics: []
+  - id: earnings_yield
+    label: Earnings Yield (E/P)
+    category: valuation
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Net Income (TTM) / Market Cap
+    inapplicable_sics: []
+  - id: pb_ratio
+    label: Price / Book
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Market Cap / Stockholders Equity
+    inapplicable_sics: []
+  - id: ps_ratio
+    label: Price / Sales (TTM)
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Market Cap / Revenue (TTM)
+    inapplicable_sics: []
+  - id: pcf_ratio
+    label: Price / Operating Cash Flow
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Market Cap / Operating Cash Flow (TTM)
+    inapplicable_sics: []
+  - id: pfcf_ratio
+    label: Price / Free Cash Flow
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Market Cap / Free Cash Flow (TTM)
+    inapplicable_sics: []
+  - id: fcf_yield
+    label: Free Cash Flow Yield
+    category: valuation
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Free Cash Flow (TTM) / Market Cap
+    inapplicable_sics: []
+  - id: ev_to_ebitda
+    label: EV / EBITDA
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Enterprise Value / EBITDA (TTM)
+    inapplicable_sics: ["6000-6999"]
+  - id: ev_to_ebit
+    label: EV / EBIT
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Enterprise Value / EBIT (TTM)
+    inapplicable_sics: ["6000-6999"]
+  - id: ebit_ev_yield
+    label: EBIT / EV (Acquirer's Yield)
+    category: valuation
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: EBIT (TTM) / Enterprise Value
+    inapplicable_sics: ["6000-6999"]
+  - id: ev_to_sales
+    label: EV / Sales
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Enterprise Value / Revenue (TTM)
+    inapplicable_sics: ["6000-6999"]
+  - id: ev_to_fcf
+    label: EV / Free Cash Flow
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Enterprise Value / Free Cash Flow (TTM)
+    inapplicable_sics: ["6000-6999"]
+  - id: peg_ratio
+    label: PEG Ratio (1Y EPS Growth)
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: P/E / (1Y EPS Growth % )
+    inapplicable_sics: []
+  - id: price_to_tangible_book
+    label: Price / Tangible Book
+    category: valuation
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Market Cap / (Stockholders Equity - Goodwill - Intangibles)
+    inapplicable_sics: []
+  - id: shareholder_yield
+    label: Shareholder Yield
+    category: valuation
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Dividends Paid + Share Repurchases) / Market Cap
+    inapplicable_sics: []
+
+  # ── Profitability (14) ──────────────────────────────────────────────────────
+  - id: gross_margin
+    label: Gross Margin
+    category: profitability
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Gross Profit (TTM) / Revenue (TTM)
+    inapplicable_sics: ["6000-6999"]
+  - id: operating_margin
+    label: Operating Margin
+    category: profitability
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Operating Income (TTM) / Revenue (TTM)
+    inapplicable_sics: []
+  - id: ebitda_margin
+    label: EBITDA Margin
+    category: profitability
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: EBITDA (TTM) / Revenue (TTM)
+    inapplicable_sics: ["6000-6999"]
+  - id: net_margin
+    label: Net Profit Margin
+    category: profitability
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Net Income (TTM) / Revenue (TTM)
+    inapplicable_sics: []
+  - id: fcf_margin
+    label: Free Cash Flow Margin
+    category: profitability
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Free Cash Flow (TTM) / Revenue (TTM)
+    inapplicable_sics: []
+  - id: roa
+    label: Return on Assets (ROA)
+    category: profitability
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Net Income (TTM) / Total Assets
+    inapplicable_sics: []
+  - id: roe
+    label: Return on Equity (ROE)
+    category: profitability
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Net Income (TTM) / Stockholders Equity
+    inapplicable_sics: []
+  - id: roic
+    label: Return on Invested Capital (ROIC)
+    category: profitability
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: EBIT * (1 - Effective Tax Rate) / (Total Debt + Equity - Cash)
+    inapplicable_sics: ["6000-6999"]
+  - id: roce
+    label: Return on Capital Employed (ROCE)
+    category: profitability
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: EBIT (TTM) / (Total Assets - Current Liabilities)
+    inapplicable_sics: ["6000-6999"]
+  - id: asset_turnover
+    label: Asset Turnover
+    category: profitability
+    unit: x
+    direction: higher
+    scorable: true
+    formula: Revenue (TTM) / Total Assets
+    inapplicable_sics: ["6000-6999"]
+  - id: fixed_asset_turnover
+    label: Fixed Asset Turnover
+    category: profitability
+    unit: x
+    direction: higher
+    scorable: true
+    formula: Revenue (TTM) / Net PP&E
+    inapplicable_sics: ["6000-6999"]
+  - id: inventory_turnover
+    label: Inventory Turnover
+    category: profitability
+    unit: x
+    direction: higher
+    scorable: true
+    formula: Cost of Revenue (TTM) / Inventory
+    inapplicable_sics: ["6000-6999"]
+  - id: receivables_turnover
+    label: Receivables Turnover
+    category: profitability
+    unit: x
+    direction: higher
+    scorable: true
+    formula: Revenue (TTM) / Accounts Receivable
+    inapplicable_sics: ["6000-6999"]
+  - id: cfo_to_net_income
+    label: Cash Flow Conversion (CFO / NI)
+    category: profitability
+    unit: x
+    direction: higher
+    scorable: true
+    formula: Operating Cash Flow (TTM) / Net Income (TTM)
+    inapplicable_sics: []
+
+  # ── Growth (12) ─────────────────────────────────────────────────────────────
+  - id: revenue_growth_1y
+    label: Revenue Growth (1Y YoY)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Revenue TTM / Prior Revenue TTM) - 1
+    inapplicable_sics: []
+  - id: gross_profit_growth_1y
+    label: Gross Profit Growth (1Y YoY)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Gross Profit TTM / Prior Gross Profit TTM) - 1
+    inapplicable_sics: ["6000-6999"]
+  - id: operating_income_growth_1y
+    label: Operating Income Growth (1Y YoY)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Operating Income TTM / Prior Operating Income TTM) - 1
+    inapplicable_sics: []
+  - id: net_income_growth_1y
+    label: Net Income Growth (1Y YoY)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Net Income TTM / Prior Net Income TTM) - 1
+    inapplicable_sics: []
+  - id: eps_growth_1y
+    label: Diluted EPS Growth (1Y YoY)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Diluted EPS TTM / Prior Diluted EPS TTM) - 1
+    inapplicable_sics: []
+  - id: fcf_growth_1y
+    label: Free Cash Flow Growth (1Y YoY)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (FCF TTM / Prior FCF TTM) - 1
+    inapplicable_sics: []
+  - id: cfo_growth_1y
+    label: Operating Cash Flow Growth (1Y YoY)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (CFO TTM / Prior CFO TTM) - 1
+    inapplicable_sics: []
+  - id: asset_growth_1y
+    label: Total Asset Growth (1Y YoY)
+    category: growth
+    unit: pct
+    direction: neutral
+    scorable: true
+    formula: (Total Assets / Prior Total Assets) - 1
+    inapplicable_sics: []
+  - id: equity_growth_1y
+    label: Book Value Growth (1Y YoY)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Stockholders Equity / Prior Stockholders Equity) - 1
+    inapplicable_sics: []
+  - id: gross_margin_change_1y
+    label: Gross Margin Change (1Y)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Gross Margin(t) - Gross Margin(t-1)
+    inapplicable_sics: ["6000-6999"]
+  - id: operating_margin_change_1y
+    label: Operating Margin Change (1Y)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Operating Margin(t) - Operating Margin(t-1)
+    inapplicable_sics: []
+  - id: roa_change_1y
+    label: ROA Change (1Y)
+    category: growth
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: ROA(t) - ROA(t-1)
+    inapplicable_sics: []
+
+  # ── Financial Health (14) ───────────────────────────────────────────────────
+  - id: debt_to_equity
+    label: Debt / Equity
+    category: financial_health
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Total Debt / Stockholders Equity
+    inapplicable_sics: []
+  - id: debt_to_assets
+    label: Debt / Assets
+    category: financial_health
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Total Debt / Total Assets
+    inapplicable_sics: []
+  - id: net_debt_to_ebitda
+    label: Net Debt / EBITDA
+    category: financial_health
+    unit: x
+    direction: lower
+    scorable: true
+    formula: (Total Debt - Cash & Short-Term Investments) / EBITDA
+    inapplicable_sics: ["6000-6999"]
+  - id: long_term_debt_to_assets
+    label: Long-Term Debt / Assets
+    category: financial_health
+    unit: x
+    direction: lower
+    scorable: true
+    formula: Long-Term Debt / Total Assets
+    inapplicable_sics: []
+  - id: current_ratio
+    label: Current Ratio
+    category: financial_health
+    unit: x
+    direction: higher
+    scorable: true
+    formula: Current Assets / Current Liabilities
+    inapplicable_sics: ["6000-6999"]
+  - id: quick_ratio
+    label: Quick Ratio
+    category: financial_health
+    unit: x
+    direction: higher
+    scorable: true
+    formula: (Current Assets - Inventory) / Current Liabilities
+    inapplicable_sics: ["6000-6999"]
+  - id: cash_ratio
+    label: Cash Ratio
+    category: financial_health
+    unit: x
+    direction: higher
+    scorable: true
+    formula: Cash & Short-Term Investments / Current Liabilities
+    inapplicable_sics: ["6000-6999"]
+  - id: interest_coverage
+    label: Interest Coverage
+    category: financial_health
+    unit: x
+    direction: higher
+    scorable: true
+    formula: EBIT (TTM) / Interest Expense (TTM)
+    inapplicable_sics: ["6000-6999"]
+  - id: working_capital_to_assets
+    label: Working Capital / Assets
+    category: financial_health
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Current Assets - Current Liabilities) / Total Assets
+    inapplicable_sics: ["6000-6999"]
+  - id: equity_to_assets
+    label: Equity / Total Assets
+    category: financial_health
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Stockholders Equity / Total Assets
+    inapplicable_sics: []
+  - id: cash_to_assets
+    label: Cash / Total Assets
+    category: financial_health
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Cash & Short-Term Investments / Total Assets
+    inapplicable_sics: []
+  - id: accruals_ratio
+    label: Sloan Accruals Ratio
+    category: financial_health
+    unit: pct
+    direction: lower
+    scorable: true
+    formula: (Net Income - Operating Cash Flow) / Total Assets
+    inapplicable_sics: []
+  - id: capex_to_revenue
+    label: CapEx / Revenue
+    category: financial_health
+    unit: pct
+    direction: lower
+    scorable: true
+    formula: CapEx (TTM) / Revenue (TTM)
+    inapplicable_sics: ["6000-6999"]
+  - id: capex_to_cfo
+    label: CapEx / Operating Cash Flow
+    category: financial_health
+    unit: pct
+    direction: lower
+    scorable: true
+    formula: CapEx (TTM) / Operating Cash Flow (TTM)
+    inapplicable_sics: []
+
+  # ── Dividends (6) ───────────────────────────────────────────────────────────
+  - id: dividend_yield
+    label: Trailing 12M Dividend Yield
+    category: dividends
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Trailing 12M Cash Dividends per Share / Close Price
+    inapplicable_sics: []
+  - id: dividend_payout_ratio
+    label: Dividend Payout Ratio (Earnings)
+    category: dividends
+    unit: pct
+    direction: lower
+    scorable: true
+    formula: Dividends Paid (TTM) / Net Income (TTM)
+    inapplicable_sics: []
+  - id: fcf_payout_ratio
+    label: Dividend Payout Ratio (FCF)
+    category: dividends
+    unit: pct
+    direction: lower
+    scorable: true
+    formula: Dividends Paid (TTM) / Free Cash Flow (TTM)
+    inapplicable_sics: []
+  - id: dividends_per_share_ttm
+    label: Dividends Per Share (TTM)
+    category: dividends
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Sum of ex-date dividends per share over trailing 365 days
+    inapplicable_sics: []
+  - id: buyback_yield
+    label: Net Buyback Yield
+    category: dividends
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Share Repurchases (TTM) / Market Cap
+    inapplicable_sics: []
+  - id: total_cash_returned
+    label: Total Cash Returned (Divs + Buybacks)
+    category: dividends
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Dividends Paid (TTM) + Share Repurchases (TTM)
+    inapplicable_sics: []
+
+  # ── Technicals (20) ─────────────────────────────────────────────────────────
+  - id: return_1w
+    label: 1-Week Return
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Adj Close / Adj Close 5 trading days ago) - 1
+    inapplicable_sics: []
+  - id: return_1m
+    label: 1-Month Return
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Adj Close / Adj Close 21 trading days ago) - 1
+    inapplicable_sics: []
+  - id: return_3m
+    label: 3-Month Return
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Adj Close / Adj Close 63 trading days ago) - 1
+    inapplicable_sics: []
+  - id: return_6m
+    label: 6-Month Return
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Adj Close / Adj Close 126 trading days ago) - 1
+    inapplicable_sics: []
+  - id: return_12m
+    label: 12-Month Return
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Adj Close / Adj Close 252 trading days ago) - 1
+    inapplicable_sics: []
+  - id: momentum_12m_1m
+    label: 12M-1M Classic Momentum
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Adj Close 21d ago / Adj Close 252d ago) - 1
+    inapplicable_sics: []
+  - id: dist_from_52w_high
+    label: Distance from 52W High
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Close / 52W High) - 1
+    inapplicable_sics: []
+  - id: dist_from_52w_low
+    label: Distance from 52W Low
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Close / 52W Low) - 1
+    inapplicable_sics: []
+  - id: volatility_20d
+    label: Annualized Volatility (20D)
+    category: technicals
+    unit: pct
+    direction: lower
+    scorable: true
+    formula: Std(daily returns, 20d) * sqrt(252)
+    inapplicable_sics: []
+  - id: volatility_60d
+    label: Annualized Volatility (60D)
+    category: technicals
+    unit: pct
+    direction: lower
+    scorable: true
+    formula: Std(daily returns, 60d) * sqrt(252)
+    inapplicable_sics: []
+  - id: volatility_1y
+    label: Annualized Volatility (1Y)
+    category: technicals
+    unit: pct
+    direction: lower
+    scorable: true
+    formula: Std(daily returns, 252d) * sqrt(252)
+    inapplicable_sics: []
+  - id: sharpe_1y
+    label: 1Y Return / Volatility
+    category: technicals
+    unit: x
+    direction: higher
+    scorable: true
+    formula: 12M Return / 1Y Annualized Volatility
+    inapplicable_sics: []
+  - id: max_drawdown_1y
+    label: 1Y Max Drawdown
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: Min((Price / Rolling Peak) - 1) over trailing 252 trading days
+    inapplicable_sics: []
+  - id: rsi_14
+    label: RSI (14-Day)
+    category: technicals
+    unit: pts
+    direction: neutral
+    scorable: true
+    formula: 14-period Wilder RSI on Close
+    inapplicable_sics: []
+  - id: price_vs_sma_20
+    label: Price vs 20D SMA
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Close / SMA(20)) - 1
+    inapplicable_sics: []
+  - id: price_vs_sma_50
+    label: Price vs 50D SMA
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Close / SMA(50)) - 1
+    inapplicable_sics: []
+  - id: price_vs_sma_200
+    label: Price vs 200D SMA
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: (Close / SMA(200)) - 1
+    inapplicable_sics: []
+  - id: atr_pct_14
+    label: ATR % of Price (14D)
+    category: technicals
+    unit: pct
+    direction: lower
+    scorable: true
+    formula: ATR(14) / Close
+    inapplicable_sics: []
+  - id: roc_20
+    label: Rate of Change (20D)
+    category: technicals
+    unit: pct
+    direction: higher
+    scorable: true
+    formula: 20-day Price Rate of Change
+    inapplicable_sics: []
+  - id: dollar_volume_ratio
+    label: Volume Surge (Last / 20D Avg)
+    category: technicals
+    unit: x
+    direction: higher
+    scorable: true
+    formula: Latest Volume / 20D Average Volume
+    inapplicable_sics: []
+
+  # ── Metadata (8) ────────────────────────────────────────────────────────────
+  - id: close_price
+    label: Close Price
+    category: metadata
+    unit: usd
+    direction: neutral
+    scorable: false
+    formula: Latest unadjusted session close
+    inapplicable_sics: []
+  - id: adj_close_price
+    label: Adjusted Close Price
+    category: metadata
+    unit: usd
+    direction: neutral
+    scorable: false
+    formula: Latest split/dividend adjusted close
+    inapplicable_sics: []
+  - id: market_cap
+    label: Market Capitalization
+    category: metadata
+    unit: usd
+    direction: higher
+    scorable: true
+    formula: Close Price * Shares Outstanding
+    inapplicable_sics: []
+  - id: enterprise_value
+    label: Enterprise Value
+    category: metadata
+    unit: usd
+    direction: neutral
+    scorable: false
+    formula: Market Cap + Total Debt - Cash & Short-Term Investments
+    inapplicable_sics: []
+  - id: avg_volume_20d
+    label: 20-Day Average Volume
+    category: metadata
+    unit: shares
+    direction: higher
+    scorable: false
+    formula: Mean daily volume over trailing 20 trading days
+    inapplicable_sics: []
+  - id: median_dollar_volume_20d
+    label: 20-Day Median Dollar Volume
+    category: metadata
+    unit: usd
+    direction: higher
+    scorable: true
+    formula: Median(Close * Volume) over trailing 20 trading days
+    inapplicable_sics: []
+  - id: high_52w
+    label: 52-Week High
+    category: metadata
+    unit: usd
+    direction: neutral
+    scorable: false
+    formula: Max High (or Close) over trailing 252 trading days
+    inapplicable_sics: []
+  - id: low_52w
+    label: 52-Week Low
+    category: metadata
+    unit: usd
+    direction: neutral
+    scorable: false
+    formula: Min Low (or Close) over trailing 252 trading days
+    inapplicable_sics: []
+
+  # ── Line Items (18) ─────────────────────────────────────────────────────────
+  - id: revenue_ttm
+    label: Revenue (TTM)
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Trailing 12-month Revenue from SEC XBRL
+    inapplicable_sics: []
+  - id: cost_of_revenue_ttm
+    label: Cost of Revenue (TTM)
+    category: line_items
+    unit: usd
+    direction: neutral
+    scorable: false
+    formula: Trailing 12-month Cost of Revenue
+    inapplicable_sics: []
+  - id: gross_profit_ttm
+    label: Gross Profit (TTM)
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Trailing 12-month Gross Profit
+    inapplicable_sics: []
+  - id: operating_income_ttm
+    label: Operating Income (TTM)
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Trailing 12-month Operating Income
+    inapplicable_sics: []
+  - id: ebit_ttm
+    label: EBIT (TTM)
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Trailing 12-month EBIT
+    inapplicable_sics: []
+  - id: ebitda_ttm
+    label: EBITDA (TTM)
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: EBIT (TTM) + Depreciation & Amortization (TTM)
+    inapplicable_sics: []
+  - id: net_income_ttm
+    label: Net Income (TTM)
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Trailing 12-month Net Income
+    inapplicable_sics: []
+  - id: operating_cash_flow_ttm
+    label: Operating Cash Flow (TTM)
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Trailing 12-month Cash Flow from Operations
+    inapplicable_sics: []
+  - id: capex_ttm
+    label: Capital Expenditures (TTM)
+    category: line_items
+    unit: usd
+    direction: neutral
+    scorable: false
+    formula: Trailing 12-month CapEx (positive magnitude)
+    inapplicable_sics: []
+  - id: free_cash_flow_ttm
+    label: Free Cash Flow (TTM)
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Operating Cash Flow (TTM) - CapEx (TTM)
+    inapplicable_sics: []
+  - id: total_assets
+    label: Total Assets
+    category: line_items
+    unit: usd
+    direction: neutral
+    scorable: false
+    formula: Latest Balance Sheet Total Assets
+    inapplicable_sics: []
+  - id: total_liabilities
+    label: Total Liabilities
+    category: line_items
+    unit: usd
+    direction: neutral
+    scorable: false
+    formula: Latest Balance Sheet Total Liabilities
+    inapplicable_sics: []
+  - id: total_debt
+    label: Total Debt
+    category: line_items
+    unit: usd
+    direction: lower
+    scorable: false
+    formula: Short-Term Debt + Long-Term Debt
+    inapplicable_sics: []
+  - id: net_debt
+    label: Net Debt
+    category: line_items
+    unit: usd
+    direction: lower
+    scorable: false
+    formula: Total Debt - Cash & Short-Term Investments
+    inapplicable_sics: []
+  - id: cash_and_short_term_investments
+    label: Cash & Short-Term Investments
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Cash & Equivalents + Short-Term Investments
+    inapplicable_sics: []
+  - id: stockholders_equity
+    label: Stockholders Equity
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Latest Balance Sheet Stockholders Equity
+    inapplicable_sics: []
+  - id: shares_outstanding
+    label: Shares Outstanding
+    category: line_items
+    unit: shares
+    direction: neutral
+    scorable: false
+    formula: Latest Common Shares Outstanding
+    inapplicable_sics: []
+  - id: tangible_book_value
+    label: Tangible Book Value
+    category: line_items
+    unit: usd
+    direction: higher
+    scorable: false
+    formula: Stockholders Equity - Goodwill - Intangibles
+    inapplicable_sics: []

@@ -134,7 +134,8 @@ In `config/settings.py`; added to the AGENTS.md configuration table when impleme
 |---|---|---|
 | `QUANT_ENABLED` | `true` | Master switch for the quant subsystem |
 | `QUANT_DATA_DIR` | `data/quant` | Analytical store; anchored to `PROJECT_ROOT` like the other output dirs |
-| `QUANT_UNIVERSE_EXCHANGES` | `Nasdaq` | Comma-separated SEC exchange filter for the universe (widen to `Nasdaq,NYSE,NYSE American,Cboe` and enable ETFs later) |
+| `QUANT_UNIVERSE_INDICES` | `SP500,NDX` | Comma-separated index constituents for the initial universe (S&P 500 + Nasdaq-100, ~510–525 unique equities). Leave empty to use full-exchange filtering via `QUANT_UNIVERSE_EXCHANGES` |
+| `QUANT_UNIVERSE_EXCHANGES` | `Nasdaq,NYSE,NYSE American,Cboe` | Used when `QUANT_UNIVERSE_INDICES` is empty (broadening to full US equities + ETFs later) |
 | `QUANT_SNAPSHOT_CRON` | `30 17 * * 1-5` (America/New_York) | Nightly snapshot schedule |
 | `SEC_RATE_LIMIT_RPS` | `8` | EDGAR request rate (SEC's limit is 10) |
 | `FORM4_POLL_MINUTES` | `10` | Form 4 poll interval |
@@ -146,15 +147,15 @@ In `config/settings.py`; added to the AGENTS.md configuration table when impleme
 
 ## 4. Phase A — Data foundation: universe, facts, prices, forensic scores (~3 weeks)
 
-**Goal:** a validated nightly snapshot of **NASDAQ common equities** (~1,500–2,000 liquid tickers after SPAC/microcap filters), built from keyless sources. Schema and filters stay exchange-agnostic, so NYSE/Cboe and ETFs can be enabled later through configuration.
+**Goal:** a validated nightly snapshot of **S&P 500 + Nasdaq-100** common equities (~510–525 unique stocks after deduplicating overlap), built from keyless sources. Schema and filters stay universe-agnostic, so broadening to full US exchanges and ETFs later requires only a config change.
 
 ### Deliverables
 
 | Module | Responsibility |
 |---|---|
-| `quant/universe.py` | Builds the security master from SEC `company_tickers_exchange.json`, filtered by `QUANT_UNIVERSE_EXCHANGES` (default `Nasdaq`; NYSE, NYSE American, Cboe and ETFs supported via config). Excludes SIC 6770 (blank checks/SPACs) and warrant/unit/preferred share-class suffixes. Liquidity filter: market cap ≥ $50M and 20-day median dollar volume ≥ $1M. Classifies ETFs using yfinance `quoteType`, or FMP's ETF list when keyed. Keeps a permanent `security_id` (UUID) that survives ticker changes (matched on CIK + share class) and marks a security inactive when it drops off the list. |
+| `quant/universe.py` | When `QUANT_UNIVERSE_INDICES` is set (default `SP500,NDX`), resolves S&P 500 + Nasdaq-100 constituents (keyless fetch with a committed fallback constituent list) joined to SEC `company_tickers_exchange.json` for CIK, exchange, and name metadata; when empty, falls back to full-exchange filtering via `QUANT_UNIVERSE_EXCHANGES`. Excludes SIC 6770 (blank checks/SPACs) and warrant/unit/preferred share-class suffixes, and applies the liquidity filter (market cap ≥ $50M and 20-day median dollar volume ≥ $1M) ready for full-market expansion. Classifies ETFs using yfinance `quoteType`, or FMP's ETF list when keyed. Keeps a permanent `security_id` (UUID) that survives ticker changes (matched on CIK + share class) and marks a security inactive when it drops off the list. |
 | `quant/sec_client.py` | Rate-limited EDGAR client on `tools/_http.SESSION`: token bucket at `SEC_RATE_LIMIT_RPS`, `User-Agent: <app> <SEC_EDGAR_EMAIL>` header, warning if the email is still the default. |
-| `quant/sec_facts.py` | Fetches companyfacts per CIK and normalizes it into the long facts table. Initial backfill ~5,000 CIKs ≈ 10–15 min at 8 rps. Daily incremental run fetches only CIKs with new 10-K/10-Q/8-K filings in the EDGAR daily form index. `facts_as_of(cik, as_of_date)` is the **only** read path: it applies the D+1 visibility rule and picks the latest-filed value per (tag, period), so restatements filed after T are invisible at T. |
+| `quant/sec_facts.py` | Fetches companyfacts per CIK and normalizes it into the long facts table. Initial backfill for ~520 CIKs takes ~1–2 min at 8 rps (vs ~10–15 min for ~5,000 CIKs when expanded later). Daily incremental run fetches only CIKs with new 10-K/10-Q/8-K filings in the EDGAR daily form index. `facts_as_of(cik, as_of_date)` is the **only** read path: it applies the D+1 visibility rule and picks the latest-filed value per (tag, period), so restatements filed after T are invisible at T. |
 | `quant/ttm.py` | Deterministic TTM: the sum of the latest four non-overlapping quarterly durations visible at T. Q4 is derived as FY − (Q1+Q2+Q3) when only the 10-K exists. Balance-sheet items use the latest instant. Tag alias map in `config/xbrl_tags.yaml` (e.g. `Revenues` \| `RevenueFromContractWithCustomerExcludingAssessedTax` \| `SalesRevenueNet`). |
 | `quant/prices.py` | Daily bars. Uses Polygon grouped-daily (one call per date for the whole market) through a new `PolygonProvider.get_grouped_daily(date)` when `POLYGON_API_KEY` is set; otherwise batched `yf.download` in chunks of 200 tickers. Backfills 20 years where available and records dividends/splits in `corp_actions`. |
 | `quant/metrics.py` + `config/metrics.yaml` | Metric registry. Fields: id, label, category (valuation, profitability, growth, financial_health, dividends, technicals, metadata, line_items), unit, default direction (higher/lower), scorable flag, formula description (shown in the audit drawer), inapplicable sectors. Python computes each metric with a vectorized function keyed by id. Target ≥ 100 metrics, ≥ 45 scorable. |
@@ -191,7 +192,7 @@ Offline fixtures in `tests/fixtures/quant/`. Tests patch `tools._http.SESSION.ge
 
 ### Exit criteria
 
-- Snapshot covers ≥ 1,000 liquid NASDAQ equities with ≥ 100 metrics.
+- Snapshot covers ≥ 480 unique S&P 500 + Nasdaq-100 equities with ≥ 100 metrics.
 - 20 random spot checks against EDGAR filings match.
 - Nightly incremental run < 15 min.
 - All tests green.
@@ -392,7 +393,7 @@ flowchart LR
 |---|---|---|
 | 1 | Paid data budget | **Keyless only for now** (SEC EDGAR + yfinance + FRED). Paid providers remain optional plug-ins via `ROUTER`; delisted coverage and the 2006 backtest start wait for a paid source. |
 | 2 | Congress tracker | **Require a paid provider**; the tracker is hidden and labeled "requires provider" when none is configured. |
-| 3 | Universe size | **NASDAQ common equities first** (`QUANT_UNIVERSE_EXCHANGES=Nasdaq`). NYSE, NYSE American, Cboe and ETFs are enabled later via config, with no schema change. |
+| 3 | Universe size | **S&P 500 + Nasdaq-100 first** (`QUANT_UNIVERSE_INDICES=SP500,NDX`, ~510–525 unique stocks). Full US exchanges (`QUANT_UNIVERSE_EXCHANGES`) and ETFs are enabled later via config, with no schema change. |
 | 4 | CrewAI integration | **Yes**: inject `{quant_data}` (factor ranks + F/Z/M scores) into the fundamental and risk prompts in Phase B. |
 | 5 | NL search model | **Dedicated fast/cheap Gemini Flash-class model via OpenRouter** (`NL_SEARCH_MODEL`), falling back to `LLM_MODEL`. |
 | 6 | Phase order | **A → B → C → D → E** (trackers and alerts before the backtester). |

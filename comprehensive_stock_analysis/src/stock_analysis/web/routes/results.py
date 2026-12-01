@@ -4,8 +4,10 @@ import json
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
+from ...config.settings import settings
+from ...quant.snapshot import get_symbol_snapshot
 from .. import _paths
 from ..price_series import DEFAULT_PERIOD, fetch_price_series
 from ..schemas import RecHistoryResponse, RecommendationDiff
@@ -51,12 +53,23 @@ def report_pdf(symbol: str) -> FileResponse:
 
 
 @router.get("/{symbol}/chart")
-def report_chart(symbol: str) -> FileResponse:
+def report_chart(symbol: str):
     path = _paths.chart_path(symbol)
     if path is None:
         raise HTTPException(status_code=404, detail="invalid symbol")
     if not path.exists():
         raise HTTPException(status_code=404, detail="chart data not found")
+    if settings.quant_enabled:
+        quant_snap = get_symbol_snapshot(symbol)
+        if quant_snap is not None:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(payload, dict):
+                    payload["quant_forensics"] = quant_snap.get("forensics")
+                    payload["quant_freshness"] = quant_snap.get("freshness")
+                    return JSONResponse(payload)
+            except Exception:
+                pass
     return FileResponse(path, media_type="application/json")
 
 

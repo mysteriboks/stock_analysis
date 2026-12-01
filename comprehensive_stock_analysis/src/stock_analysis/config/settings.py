@@ -178,9 +178,28 @@ class Settings(BaseSettings):
         str(PROJECT_ROOT / "data"), validation_alias="DATA_OUTPUT_DIR"
     )
 
+    # ── Quant analytical store (Phase A) ──────────────────────────────────────
+    quant_enabled: bool = Field(True, validation_alias="QUANT_ENABLED")
+    quant_data_dir: str = Field(
+        str(PROJECT_ROOT / "data" / "quant"), validation_alias="QUANT_DATA_DIR"
+    )
+    quant_universe_indices: str = Field(
+        "SP500,NDX", validation_alias="QUANT_UNIVERSE_INDICES"
+    )
+    quant_universe_exchanges: str = Field(
+        "Nasdaq,NYSE,NYSE American,Cboe",
+        validation_alias="QUANT_UNIVERSE_EXCHANGES",
+    )
+    quant_snapshot_cron: str = Field(
+        "30 17 * * 1-5", validation_alias="QUANT_SNAPSHOT_CRON"
+    )
+    sec_rate_limit_rps: float = Field(8.0, validation_alias="SEC_RATE_LIMIT_RPS")
+
     # ── Validators ────────────────────────────────────────────────────────────
 
-    @field_validator("report_output_dir", "data_output_dir", "crew_log_file")
+    @field_validator(
+        "report_output_dir", "data_output_dir", "crew_log_file", "quant_data_dir"
+    )
     @classmethod
     def anchor_relative_paths_to_project_root(cls, v: str) -> str:
         """Anchor relative output paths to the project root.
@@ -191,6 +210,14 @@ class Settings(BaseSettings):
         """
         p = Path(v)
         return str(p if p.is_absolute() else (PROJECT_ROOT / p).resolve())
+
+    @field_validator("sec_rate_limit_rps")
+    @classmethod
+    def validate_sec_rate_limit_rps(cls, v: float) -> float:
+        """Keep SEC EDGAR request rate within the 10 req/s fair-access limit."""
+        if v <= 0 or v > 10.0:
+            raise ValueError("SEC_RATE_LIMIT_RPS must be in (0, 10.0]")
+        return float(v)
 
     @field_validator("log_level")
     @classmethod

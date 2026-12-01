@@ -59,6 +59,9 @@ dependencies = [
     "fastapi>=0.110.0",
     "uvicorn[standard]>=0.27.0",
     "apscheduler>=3.10.0",
+    # Quant analytical store (Parquet + DuckDB)
+    "duckdb>=1.1.0",
+    "pyarrow>=17.0.0",
 ]
 
 [project.optional-dependencies]
