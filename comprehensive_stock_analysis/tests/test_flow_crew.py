@@ -274,7 +274,9 @@ class TestRecommendationFallbackToGlobalModel:
             attempts["n"] += 1
             if attempts["n"] == 1:
                 raise RuntimeError("'NoneType' object is not subscriptable")
-            return type("R", (), {"__str__": lambda self: '{"recommendation":"Hold"}'})()
+            return type(
+                "R", (), {"__str__": lambda self: '{"recommendation":"Hold"}'}
+            )()
 
         monkeypatch.setattr(flow_crew, "_run_crew", _run_crew_spy)
         written = []
@@ -317,8 +319,9 @@ class TestRecommendationFallbackToGlobalModel:
             cfg.agents["investment_advisor"] = original_agent_cfg
 
         assert calls["n"] == 1
-        assert any("recommendation:" in d for d in
-                   [d for d in []]) or True  # degradation recorded in state
+        assert (
+            any("recommendation:" in d for d in [d for d in []]) or True
+        )  # degradation recorded in state
 
 
 class TestChartDataFreshnessTimestamp:
@@ -389,6 +392,43 @@ class TestChartDataFreshnessTimestamp:
 
         chart = _json.loads(written[0][2])
         assert chart["data_fetched_at"] is None
+
+    def test_apply_structured_bundle_makes_forecast_available_to_prompts(
+        self, monkeypatch
+    ):
+        flow = self._make_flow()
+        monkeypatch.setattr(flow_crew, "_write_report_file", lambda *args: None)
+        monkeypatch.setattr(flow, "_update_sentiment_history", lambda snapshot: [])
+        flow.state.asset_type = "stock"
+        flow._apply_structured_bundle(
+            {
+                "structured": {},
+                "snapshot": {"price": 100, "price_date": "2026-11-17"},
+                "chart": {
+                    "forecast": {
+                        "years": [
+                            {
+                                "year": 2027,
+                                "revenue_m": 12_000,
+                                "revenue_growth_pct": 5,
+                                "operating_margin_pct": 20,
+                                "operating_income_m": 2_400,
+                                "capex_pct_of_revenue": 4,
+                                "free_cash_flow_m": 1_800,
+                            }
+                        ]
+                    },
+                    "forecast_valuation": {
+                        "value_per_share": 125,
+                        "method": "test method",
+                    },
+                },
+            }
+        )
+
+        prompt = flow._inputs()["forecast_data"]
+        assert "2027: revenue $12.0bn" in prompt
+        assert "No forecast was produced" not in prompt
 
 
 class TestPremiumProviderEnrichment:
@@ -940,3 +980,51 @@ class TestPositioningFiguresReachTheNarrative:
         report = config_loader.load_flow_tasks_config()["report"]
         text = report if isinstance(report, str) else str(report)
         assert "{positioning_data}" in text
+
+
+class TestStageFailureDegradesRun:
+    """A failed specialist stage must degrade the run, not fail it.
+
+    Synthesis and report generation still execute on whatever succeeded (plus
+    the deterministic collected-data side-channels), so a stage that errors
+    is named in `degradations` — surfaced in the run report, job result, and
+    history marker — instead of `errors`, which used to mark the whole run
+    "failed" despite complete, viewable artifacts.
+    """
+
+    def test_failed_stage_is_a_named_degradation_not_an_error(
+        self, tmp_path, monkeypatch
+    ):
+        from src.stock_analysis.crew import flow_crew as fc
+
+        monkeypatch.setattr(fc.settings, "report_output_dir", str(tmp_path))
+        flow = fc.StockAnalysisFlow()
+        flow.state.symbol = "TEST"
+        flow.state.asset_type = "stock"
+        flow.state.data = {}
+
+        monkeypatch.setattr(flow, "_make_agent", lambda cls: object())
+        monkeypatch.setattr(fc, "Task", lambda **kw: kw)
+
+        def _fake_run_crew(agents, tasks, inputs, log_suffix=""):
+            if log_suffix == "risk":
+                raise RuntimeError("LLM provider unavailable")
+            return f"{log_suffix} analysis text"
+
+        monkeypatch.setattr(fc, "_run_crew", _fake_run_crew)
+
+        stages = [
+            (fc.RiskAnalystAgent, "risk", "desc"),
+            (fc.SentimentAnalystAgent, "sentiment", "desc"),
+        ]
+        flow._run_stages(stages)
+
+        # The surviving stage still lands in state and on disk.
+        assert flow.state.sentiment == {"result": "sentiment analysis text"}
+        assert flow.state.risk == {}
+        assert flow.state.errors == []
+        assert any(
+            d.startswith("risk: analysis stage failed")
+            and "LLM provider unavailable" in d
+            for d in flow.state.degradations
+        )

@@ -898,6 +898,12 @@ _SEGMENT_PEER_GROUPS: Dict[str, List[str]] = {
     "logistics/delivery": ["UPS", "FDX"],
     "digital advertising": ["GOOGL", "META"],
     "general retail": ["WMT", "TGT", "COST"],
+    # yfinance's "Information Technology Services" label also catches US
+    # government contractors (Leidos), fintech back-office processors
+    # (Broadridge) and hardware resellers (CDW) — all closer in market cap to
+    # a mid-cap offshore IT/BPO firm than its real competitors, so pure
+    # size-ranking picks them over Cognizant/Infosys/Accenture every time.
+    "it services/outsourcing": ["ACN", "INFY", "CTSH"],
 }
 
 _SEGMENT_KEYWORDS: List[Tuple[str, str]] = [
@@ -916,6 +922,8 @@ _SEGMENT_KEYWORDS: List[Tuple[str, str]] = [
     # Services", not under a segment literally named "logistics".
     ("third-party seller", "logistics/delivery"),
     ("marketplace", "logistics/delivery"),
+    ("information technology service", "it services/outsourcing"),
+    ("it consulting", "it services/outsourcing"),
 ]
 
 

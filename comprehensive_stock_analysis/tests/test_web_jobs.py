@@ -307,6 +307,24 @@ def test_coalescing_returns_existing_job_for_same_symbol():
     _poll(first.json()["job_id"])
 
 
+def test_refresh_or_resume_does_not_coalesce_with_plain_cached_job():
+    _FakeApp.gate = threading.Event()
+    first = client.post("/api/analyze", json={"symbol": "NVDA"})
+    fresh = client.post(
+        "/api/analyze",
+        json={"symbol": "NVDA", "use_cache": False, "force": True},
+    )
+    resume = client.post(
+        "/api/analyze",
+        json={"symbol": "NVDA", "resume": True, "force": True},
+    )
+    ids = {r.json()["job_id"] for r in (first, fresh, resume)}
+    assert len(ids) == 3
+    _FakeApp.gate.set()
+    for response in (first, fresh, resume):
+        _poll(response.json()["job_id"])
+
+
 class TestWatchlistBatchAnalyze:
     """POST /api/watchlist/analyze must enqueue every symbol (not just the
     first) now that the queue can hold more than one job at a time."""

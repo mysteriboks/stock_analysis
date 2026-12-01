@@ -219,6 +219,11 @@ class InvestmentRecommendation(BaseModel):
         if v is None or isinstance(v, (int, float, Decimal)):
             return v
         if isinstance(v, str):
+            # A percentage is not a share price. Extracting the leading number
+            # from text such as "115% upside" previously published $115 as an
+            # absolute target and could reverse the meaning of the call.
+            if "%" in v or "percent" in v.lower():
+                return None
             match = re.search(r"[-+]?\d[\d,]*(?:\.\d+)?", v)
             if match is None:
                 return None

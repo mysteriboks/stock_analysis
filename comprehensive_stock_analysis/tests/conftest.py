@@ -18,6 +18,7 @@ def _isolate_runtime_state(monkeypatch, tmp_path):
 
     monkeypatch.setattr(settings, "report_output_dir", str(tmp_path / "reports"))
     monkeypatch.setattr(settings, "data_output_dir", str(tmp_path / "data"))
+    monkeypatch.setattr(settings, "crew_log_file", str(tmp_path / "crew.log"))
     # A fresh data dir means a fresh app.db; let db create its tables there.
     monkeypatch.setattr(db, "_initialized", False)
     monkeypatch.setattr(cache, "_get_redis", lambda: None)

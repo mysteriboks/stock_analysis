@@ -49,6 +49,16 @@ _REASONING_EFFORT_TOOLS_UNSUPPORTED_RE = re.compile(
     r"reasoning_effort.{0,60}not supported", re.IGNORECASE
 )
 
+# The opposite case: a reasoning-mandatory model (OpenRouter's e.g.
+# "Reasoning is mandatory for this endpoint and cannot be disabled") rejects
+# effort "none". Hits ":free"-tier models unpredictably since OpenRouter can
+# route the same model string to different upstream providers per request —
+# not a fact we can pin once in llm_config.yaml, so react to it like the
+# fallback above.
+_REASONING_MANDATORY_RE = re.compile(
+    r"reasoning is mandatory.{0,60}cannot be disabled", re.IGNORECASE
+)
+
 
 def _with_llm_param_fallbacks(llm: Any) -> Any:
     """Retry once with an unsupported param corrected, reacting to the actual rejection.
@@ -82,6 +92,12 @@ def _with_llm_param_fallbacks(llm: Any) -> Any:
             # route the override through there instead.
             llm.additional_params["reasoning_effort"] = "none"
             llm.reasoning_effort = "none"
+            return True
+        if llm.additional_params.get(
+            "reasoning_effort"
+        ) == "none" and _REASONING_MANDATORY_RE.search(msg):
+            llm.additional_params["reasoning_effort"] = "low"
+            llm.reasoning_effort = "low"
             return True
         return False
 
@@ -392,6 +408,13 @@ class BaseAgent:
         # agent before the reactive fallback corrected it. additional_params is
         # the crewai.LLM escape hatch that reaches LiteLLM's request body.
         extra_params: dict = {"reasoning_effort": self._resolved["reasoning_effort"]}
+        if provider in {"openai", "openrouter"}:
+            # Both APIs support a stable prompt-cache key. The role, tools and
+            # schemas at the front of an agent's prompt are stable across its
+            # calls, while run-specific data stays later in the prompt. A key
+            # per agent preserves that reusable prefix and, on routed models,
+            # improves affinity to the provider holding the warm cache.
+            extra_params["prompt_cache_key"] = f"stock-analysis:{self.agent_name}"
 
         return _with_budget(
             _with_llm_param_fallbacks(

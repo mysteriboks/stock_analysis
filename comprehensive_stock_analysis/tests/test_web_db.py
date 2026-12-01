@@ -268,7 +268,7 @@ class TestJobRecovery:
         msft_row = next(r for r in db.list_jobs() if r["symbol"] == "MSFT")
         assert msft_row["state"] == "interrupted"
 
-        # The GOOGL job was re-enqueued as a brand-new in-memory job.
+        # The GOOGL job is recovered in place with its durable id.
         import time
 
         deadline = time.time() + 2.0
@@ -282,6 +282,8 @@ class TestJobRecovery:
                 break
             time.sleep(0.02)
         assert found
+        assert mgr.get("stale-queued") is not None
+        assert len([j for j in mgr._jobs.values() if j.symbol == "GOOGL"]) == 1
         gate.set()
 
     def test_recover_is_idempotent(self):

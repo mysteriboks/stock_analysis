@@ -260,8 +260,9 @@ class TestRefreshDataOnly:
             def __init__(self, *a, **k):
                 self.state = type("S", (), {})()
 
-            def _fetch_structured(self):
+            def _fetch_structured(self, *, publish=True):
                 calls["fetch_structured"] += 1
+                assert publish is False
 
             def kickoff(self, *a, **k):
                 calls["kickoff"] += 1
@@ -284,7 +285,7 @@ class TestRefreshDataOnly:
             def __init__(self, *a, **k):
                 self.state = type("S", (), {})()
 
-            def _fetch_structured(self):
+            def _fetch_structured(self, *, publish=True):
                 raise RuntimeError("network down")
 
         monkeypatch.setattr(

@@ -182,19 +182,24 @@ class TestReasoningEffort:
     def test_default_is_none(self):
         """No layer sets reasoning_effort → resolved value is 'none'.
 
-        Hermetic: patches the loader's parsed global so a developer's
-        llm_config.yaml (which may set medium/high) can't skew the pin."""
+        Hermetic: patches the loader's parsed global AND clears
+        technical_analyst's tier entry, since every production agent is now
+        explicitly wired to a tier in llm_config.yaml — this test exercises
+        the fallthrough-to-global path in isolation, not any live agent."""
         from src.stock_analysis.agents.base_agent import BaseAgent
         from src.stock_analysis.config.loader import config_loader
 
         cfg = config_loader.load_llm_config()
-        original = cfg.global_defaults.reasoning_effort
+        original_global = cfg.global_defaults.reasoning_effort
+        original_agent = cfg.agents.pop("technical_analyst", None)
         cfg.global_defaults.reasoning_effort = "none"
         try:
             agent = BaseAgent("technical_analyst")
             assert agent.get_resolved_llm_config()["reasoning_effort"] == "none"
         finally:
-            cfg.global_defaults.reasoning_effort = original
+            cfg.global_defaults.reasoning_effort = original_global
+            if original_agent is not None:
+                cfg.agents["technical_analyst"] = original_agent
 
     def test_built_llm_carries_none_by_default(self, _no_temperature_env):
         monkeypatch = pytest.MonkeyPatch()
@@ -204,16 +209,33 @@ class TestReasoningEffort:
             from src.stock_analysis.config.loader import config_loader
 
             cfg = config_loader.load_llm_config()
-            original = cfg.global_defaults.reasoning_effort
+            original_global = cfg.global_defaults.reasoning_effort
+            original_agent = cfg.agents.pop("technical_analyst", None)
             cfg.global_defaults.reasoning_effort = "none"
             try:
                 agent = BaseAgent("technical_analyst")
                 llm = agent._build_llm()
                 assert llm.additional_params["reasoning_effort"] == "none"
             finally:
-                cfg.global_defaults.reasoning_effort = original
+                cfg.global_defaults.reasoning_effort = original_global
+                if original_agent is not None:
+                    cfg.agents["technical_analyst"] = original_agent
         finally:
             monkeypatch.undo()
+
+    def test_openrouter_llm_uses_stable_prompt_cache_key(self, monkeypatch):
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        from src.stock_analysis.agents.base_agent import BaseAgent
+
+        agent = BaseAgent(
+            "technical_analyst",
+            llm_provider="openrouter",
+            model="deepseek/deepseek-chat",
+        )
+        llm = agent._build_llm()
+        assert llm.additional_params["prompt_cache_key"] == (
+            "stock-analysis:technical_analyst"
+        )
 
     def test_yaml_per_agent_override_reaches_llm(self, monkeypatch):
         """investment_advisor with reasoning_effort: high in llm_config.yaml →
@@ -224,9 +246,7 @@ class TestReasoningEffort:
         monkeypatch.setattr(
             "src.stock_analysis.config.settings.settings.llm_provider", ""
         )
-        monkeypatch.setattr(
-            "src.stock_analysis.config.settings.settings.llm_model", ""
-        )
+        monkeypatch.setattr("src.stock_analysis.config.settings.settings.llm_model", "")
 
         from src.stock_analysis.config.loader import config_loader
 
@@ -246,3 +266,37 @@ class TestReasoningEffort:
             assert llm.additional_params["reasoning_effort"] == "high"
         finally:
             cfg.agents["investment_advisor"] = original
+
+    def test_reactive_fallback_raises_mandatory_reasoning(self, monkeypatch):
+        """OpenRouter's ':free' models can route to a different upstream
+        provider per request, and some of those mandate reasoning — rejecting
+        effort 'none' with 'Reasoning is mandatory for this endpoint and
+        cannot be disabled.' The wrapper retries once with effort bumped up,
+        mirroring the temperature/tools-unsupported fallback above."""
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-dummy")
+
+        from crewai import LLM
+
+        from src.stock_analysis.agents.base_agent import _with_llm_param_fallbacks
+
+        llm = LLM(model="openai/gpt-5.6-luna", max_tokens=100)
+        llm.additional_params = {"reasoning_effort": "none"}
+        llm.reasoning_effort = "none"
+
+        calls = []
+
+        def raising_then_ok(*args, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise Exception(
+                    "Reasoning is mandatory for this endpoint and cannot be "
+                    "disabled."
+                )
+            return "ok"
+
+        llm.call = raising_then_ok
+        wrapped = _with_llm_param_fallbacks(llm)
+        assert wrapped.call(messages="hi") == "ok"
+        assert len(calls) == 2
+        assert llm.additional_params["reasoning_effort"] == "low"
+        assert llm.reasoning_effort == "low"

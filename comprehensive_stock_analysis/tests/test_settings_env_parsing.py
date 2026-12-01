@@ -45,3 +45,12 @@ class TestEmptyEnvVars:
 
         monkeypatch.setenv("LLM_PROVIDER", "")
         assert Settings(_env_file=None).llm_provider == ""
+
+
+def test_settings_repr_redacts_credentials(monkeypatch):
+    from src.stock_analysis.config.settings import Settings
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-sensitive")
+    rendered = repr(Settings(_env_file=None))
+    assert "sk-test-sensitive" not in rendered
+    assert "**********" in rendered

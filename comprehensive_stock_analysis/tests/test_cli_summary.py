@@ -23,9 +23,7 @@ def app(monkeypatch):
 
 
 def _run(app, result, capsys):
-    app.crew = type(
-        "Crew", (), {"analyze_stock": lambda self, symbol, **k: result}
-    )()
+    app.crew = type("Crew", (), {"analyze_stock": lambda self, symbol, **k: result})()
     out = app.analyze_stock("BE")
     return out, capsys.readouterr().out
 
@@ -70,7 +68,9 @@ def test_failed_run_prints_failure(app, capsys):
     assert "Failed: boom" in out
 
 
-def test_report_path_falls_back_to_glob_when_result_empty(app, capsys, tmp_path, monkeypatch):
+def test_report_path_falls_back_to_glob_when_result_empty(
+    app, capsys, tmp_path, monkeypatch
+):
     """Legacy safety net stays: no path in result → newest html in reports dir."""
     from src.stock_analysis.config import settings as settings_mod
 
@@ -80,9 +80,7 @@ def test_report_path_falls_back_to_glob_when_result_empty(app, capsys, tmp_path,
     # sorts last (mirrors the app's timestamped filenames).
     (html_dir / "BE_report_1.html").write_text("x")
     (html_dir / "BE_report_2.html").write_text("x")
-    monkeypatch.setattr(
-        settings_mod.settings, "report_output_dir", str(tmp_path)
-    )
+    monkeypatch.setattr(settings_mod.settings, "report_output_dir", str(tmp_path))
 
     result = {
         "status": "completed",

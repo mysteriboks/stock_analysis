@@ -230,6 +230,12 @@ class TestDegradationsAreSurfaced:
         flagged = run_review.review_run(sym, degradations=["recommendation: 400"])
         assert "stage_degraded" in _codes(flagged)
 
+    def test_current_run_missing_recommendation_rejects_stale_file(self, report):
+        sym = report(chart=GOOD_CHART, rec=GOOD_REC)
+        result = run_review.review_run(sym, current_recommendation_produced=False)
+        assert result["ok"] is False
+        assert "current_recommendation_missing" in _codes(result)
+
 
 class TestFlowRecordsDegradations:
     def test_state_has_a_degradations_list(self):

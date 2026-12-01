@@ -234,6 +234,11 @@ def list_reports() -> List[Dict[str, Any]]:
 
         chart = _read_json(_paths.chart_path(sym))
         rec = _read_json(_paths.recommendation_path(sym))
+        review = status_data.get("review")
+        # A rejected recommendation must not appear as an actionable badge,
+        # target, or confidence value. The report remains viewable and the
+        # review details explain why it is incomplete.
+        displayed_rec = rec if not review or review.get("ok", False) else {}
         company = chart.get("company") or {}
         stats = chart.get("key_stats") or {}
         etf = chart.get("etf_profile") or {}
@@ -252,18 +257,18 @@ def list_reports() -> List[Dict[str, Any]]:
                 # Post-run display-contract verdict, so a run that completed but
                 # is missing pieces the tile needs can be flagged rather than
                 # quietly rendering half a card.
-                "review": status_data.get("review"),
+                "review": review,
                 # Stages the flow could not produce. Paired with `review` these
                 # are what separate a whole report from a partial one that still
                 # reports "completed".
                 "degradations": status_data.get("degradations") or [],
                 "asset_type": chart.get("asset_type"),
-                "recommendation": rec.get("recommendation"),
+                "recommendation": displayed_rec.get("recommendation"),
                 # The advisor's plain-English opening for the Overview.
-                "summary": rec.get("summary"),
-                "target_price": _num(rec.get("target_price")),
-                "confidence": rec.get("confidence"),
-                "risk_level": rec.get("risk_level"),
+                "summary": displayed_rec.get("summary"),
+                "target_price": _num(displayed_rec.get("target_price")),
+                "confidence": displayed_rec.get("confidence"),
+                "risk_level": displayed_rec.get("risk_level"),
                 "current_price": _num(stats.get("current_price")),
                 "market_cap": _num(stats.get("market_cap")),
                 "pe_ratio": _num(stats.get("pe_ratio")),

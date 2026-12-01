@@ -170,6 +170,22 @@ class TestRenderHtmlReport:
         # Recommendation extracted from the markdown fallback
         assert "BUY" in content
 
+    def test_current_run_without_recommendation_does_not_revive_old_file(
+        self, report_dir
+    ):
+        result = render_html_report(
+            "TEST",
+            analysis_data={
+                "investment_recommendation": {},
+                "current_run_only": True,
+            },
+        )
+        assert result.get("status") == "success"
+        content = next((report_dir / "TEST" / "html").glob("*.html")).read_text(
+            encoding="utf-8"
+        )
+        assert "Target Price: $123.45" not in content
+
     def test_specialist_workpapers_are_not_reprinted_in_the_client_report(
         self, report_dir
     ):
@@ -271,6 +287,40 @@ class TestRenderHtmlReport:
         # recommendation badge (rating variable shadowing)
         assert 'class="badge buy">BUY' in html
         assert ">fear<" not in html.split('class="badge')[1][:60]
+
+    def test_time_horizon_tile_drops_the_rationale(self, report_dir):
+        """The LLM sometimes writes a full rationale into time_horizon (e.g.
+        "3 years (revisit quarterly against ramp milestones...)"), which as a
+        one-line stat tile overflows its box. The tile must keep only the
+        duration; the "Ratings apply over a ... horizon" sentence lower on
+        the page still carries the full text."""
+        (report_dir / "TEST" / "TEST_investment_recommendation.json").write_text(
+            json.dumps(
+                {
+                    "recommendation": "BUY",
+                    "target_price": 160.0,
+                    "time_horizon": (
+                        "3 years (revisit quarterly against MI400/Helios ramp "
+                        "milestones and hyperscaler order visibility)"
+                    ),
+                    "risk_level": "Moderate",
+                    "confidence": 0.7,
+                }
+            ),
+            encoding="utf-8",
+        )
+        render_html_report("TEST")
+        html = next((report_dir / "TEST" / "html").glob("*.html")).read_text(
+            encoding="utf-8"
+        )
+        assert (
+            '<div class="label">Time Horizon</div>\n            '
+            '<div class="value">3 years</div>' in html
+        )
+        assert "revisit quarterly against MI400/Helios" not in (
+            html.split("Ratings apply over a")[0]
+        )
+        assert "Ratings apply over a 3 years (revisit quarterly" in html
 
     def test_visuals_interleave_into_matching_sections(self, report_dir):
         """Charts/tables must appear INSIDE their narrative sections — the report
@@ -412,6 +462,14 @@ class TestMarkdownBlockNormalisation:
     def test_dash_in_prose_is_not_mistaken_for_a_list(self):
         html = report_tools._md_to_html("Revenue fell 3% - a modest decline.\n")
         assert "<li>" not in html
+
+    def test_raw_html_is_escaped(self):
+        html = report_tools._md_to_html(
+            '<script>alert("x")</script><div data-test="raw">text</div>'
+        )
+        assert "<script>" not in html
+        assert "<div data-test" not in html
+        assert "&lt;script&gt;" in html
 
 
 class TestInlineSourceStripping:

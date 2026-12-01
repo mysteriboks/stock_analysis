@@ -168,8 +168,8 @@ A local single-user interface in `src/stock_analysis/web/` — FastAPI backend +
 - **Rules**, two families with different evaluation points:
   - *Price* (`price_above`, `price_below`, `pct_move_day`) — evaluated by a periodic quote-poll job (every 15 min via `ROUTER`), with per-rule cooldown.
   - *Post-run* (`target_price_hit`, `stop_loss_hit`, `recommendation_changed`, `confidence_dropped`) — evaluated from `alerts.check_and_dispatch` right after an analysis completes.
-  - Both dispatch through the existing `alerts.py` email/webhook/log machinery.
-  - ⚠️ **Known gap**: `earnings_within_days` is accepted by `schemas.py` (and required to carry a threshold) but has **no evaluator in `rules.py`** — such a rule can be created and will silently never fire. Fix the evaluator or reject the type; don't assume it works.
+  - *Calendar* (`earnings_within_days`) — evaluated by the same periodic poll as price rules via `ROUTER.get_calendar`; fires when the next earnings date falls inside the threshold, with a 24h minimum cooldown so an approaching date doesn't re-alert daily.
+  - All families dispatch through the existing `alerts.py` email/webhook/log machinery.
 - `GET /api/providers/status` (`routes/providers.py`) reports which of FMP / Polygon / yfinance are configured.
 
 **Tests**: `tests/test_web_*.py` use FastAPI `TestClient` with `analyze_stock` mocked; an autouse fixture points `report_output_dir` at a tmp dir so worker status markers never touch the real `reports/`.

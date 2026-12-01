@@ -990,6 +990,68 @@ class TestConglomerateSegmentPeers:
         assert named_segment_peer_tickers([]) == {}
         assert named_segment_peer_tickers(None) == {}
 
+    def test_recognises_it_services_from_the_subjects_own_industry_label(self):
+        """Foreign private issuers (Wipro) often report no product segments at
+        all, so the only signal available is the subject's own industry
+        label — and that label is shared with US government contractors,
+        fintech back-office processors and hardware resellers, none of which
+        are Wipro's real competitors."""
+        from src.stock_analysis.tools.yf_summaries import named_segment_peer_tickers
+
+        groups = named_segment_peer_tickers(["Information Technology Services"])
+        assert groups["it services/outsourcing"] == ["ACN", "INFY", "CTSH"]
+
+    def test_wipro_gets_a_true_competitor_not_just_the_closest_market_cap(self):
+        """Regression for the actual WIT report: pure size-ranking within the
+        broad 'Information Technology Services' label picked Leidos (defense
+        IT contractor), Broadridge (fintech back-office) and CDW (hardware
+        reseller) over Cognizant — all closer in market cap, none an actual
+        Wipro competitor."""
+        from src.stock_analysis.tools.yf_summaries import (
+            named_segment_peer_tickers,
+            select_comparables,
+        )
+
+        rows = [
+            {
+                "symbol": "WIT",
+                "is_subject": True,
+                "sector": "Technology",
+                "industry": "Information Technology Services",
+                "market_cap_b": 16.7,
+            },
+            {
+                "symbol": "LDOS",
+                "sector": "Technology",
+                "industry": "Information Technology Services",
+                "market_cap_b": 16.2,
+            },
+            {
+                "symbol": "BR",
+                "sector": "Technology",
+                "industry": "Information Technology Services",
+                "market_cap_b": 19.1,
+            },
+            {
+                "symbol": "CDW",
+                "sector": "Technology",
+                "industry": "Information Technology Services",
+                "market_cap_b": 19.2,
+            },
+            {
+                "symbol": "CTSH",
+                "sector": "Technology",
+                "industry": "Information Technology Services",
+                "market_cap_b": 27.0,
+            },
+        ]
+        groups = named_segment_peer_tickers(["Information Technology Services"])
+        picked = [
+            r["symbol"]
+            for r in select_comparables(rows, limit=4, segment_groups=groups)
+        ]
+        assert "CTSH" in picked
+
     def test_segment_peers_are_reserved_slots_not_ranked_out(self):
         """MSFT is not 'Internet Retail' and would lose the industry-match
         restriction outright without an explicit reservation."""

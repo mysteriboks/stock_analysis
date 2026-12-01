@@ -38,7 +38,8 @@ _AAPL_INFO = {
 
 
 class TestCompareMetricsEndpoint:
-    def test_valid_symbols_returns_rows(self):
+    def test_valid_symbols_returns_rows(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(settings_mod.settings, "report_output_dir", str(tmp_path))
         with (
             patch(
                 "src.stock_analysis.web.routes.compare.yf.Ticker",
