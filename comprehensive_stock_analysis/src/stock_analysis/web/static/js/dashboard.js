@@ -1,6 +1,8 @@
 // Report view: embed the full HTML report + build the interactive Overview
 // dashboard from chart_data.json using Chart.js, themed to match light/dark.
-import { $, $$, el, fetchJSON, fmtNum, fmtMoney, fmtCompact, badgeClass, theme, timeAgo, makeSortable } from "./util.js";
+import { $, $$, el, fetchJSON, fmtNum, fmtMoney, fmtCompact, badgeClass, theme, timeAgo, makeSortable, navigate } from "./util.js";
+import { forensicDots, toast } from "./ui.js";
+import { startAnalysis } from "./analyze.js";
 import { renderPriceChart } from "./priceChart.js";
 import { periodSelector, symbolChipInput } from "./chartControls.js";
 
@@ -124,7 +126,172 @@ function buildDashboard() {
   const sent = chart.sentiment_snapshot || {};
   if (Object.values(sent).some((v) => v !== null && v !== undefined)) host.append(sentimentTiles(sent));
   if ((chart.peers || []).length) host.append(peersTable(chart.peers));
-  if (!isEtf) host.append(filingDiffPanel(symbol));
+  if (!isEtf) {
+    host.append(filingDiffPanel(symbol));
+    hydrateQuantCockpit(symbol, host, grid);
+  }
+}
+
+function scoreRingSvg(score) {
+  const val = Math.max(0, Math.min(100, Number(score || 0)));
+  const r = 24;
+  const circ = 2 * Math.PI * r;
+  const dash = (val / 100) * circ;
+  const t = theme();
+  const stroke = val >= 75 ? t.pos : val >= 45 ? t.accent : t.neg;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 60 60");
+  svg.setAttribute("class", "score-ring-svg");
+  const bg = document.createElementNS(ns, "circle");
+  bg.setAttribute("cx", "30"); bg.setAttribute("cy", "30"); bg.setAttribute("r", String(r));
+  bg.setAttribute("fill", "none"); bg.setAttribute("stroke", t.grid); bg.setAttribute("stroke-width", "5.5");
+  const fg = document.createElementNS(ns, "circle");
+  fg.setAttribute("cx", "30"); fg.setAttribute("cy", "30"); fg.setAttribute("r", String(r));
+  fg.setAttribute("fill", "none"); fg.setAttribute("stroke", stroke); fg.setAttribute("stroke-width", "5.5");
+  fg.setAttribute("stroke-linecap", "round");
+  fg.setAttribute("stroke-dasharray", `${dash.toFixed(1)} ${circ.toFixed(1)}`);
+  fg.setAttribute("transform", "rotate(-90 30 30)");
+  const txt = document.createElementNS(ns, "text");
+  txt.setAttribute("x", "30"); txt.setAttribute("y", "34");
+  txt.setAttribute("text-anchor", "middle");
+  txt.setAttribute("fill", "currentColor");
+  txt.setAttribute("font-size", "14");
+  txt.setAttribute("font-weight", "700");
+  txt.textContent = fmtNum(val, 0);
+  svg.append(bg, fg, txt);
+  return svg;
+}
+
+function factorRadarChart(canvas, audit) {
+  if (!window.Chart || !(audit.breakdown || []).length) return null;
+  const th = theme();
+  const labels = audit.breakdown.map((b) => b.label.length > 18 ? b.label.slice(0, 17) + "…" : b.label);
+  const vals = audit.breakdown.map((b) => b.normalized_score ?? 50);
+  return new Chart(canvas.getContext("2d"), {
+    type: "radar",
+    data: {
+      labels,
+      datasets: [
+        {
+          label: `${audit.symbol} Factor Profile`,
+          data: vals,
+          borderColor: th.accent,
+          backgroundColor: th.accent + "2a",
+          borderWidth: 2,
+          pointRadius: 3,
+        },
+        {
+          label: "Universe Median (50)",
+          data: labels.map(() => 50),
+          borderColor: th.faint,
+          borderDash: [4, 4],
+          backgroundColor: "transparent",
+          borderWidth: 1,
+          pointRadius: 0,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        r: {
+          min: 0,
+          max: 100,
+          ticks: { stepSize: 25, color: th.faint, backdropColor: "transparent" },
+          grid: { color: th.grid },
+          angleLines: { color: th.grid },
+          pointLabels: { color: th.text, font: { size: 11 } },
+        },
+      },
+      plugins: { legend: { labels: { color: th.text } } },
+    },
+  });
+}
+
+async function hydrateQuantCockpit(symbol, host, grid) {
+  try {
+    const audit = await fetchJSON(`/api/screener/score/${encodeURIComponent(symbol)}/audit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preset_id: "weighted_ranking" }),
+    });
+    if (!last || last.symbol !== symbol) return;
+
+    const cockpit = el("div", { class: "panel quant-cockpit-bar" },
+      el("div", { class: "quant-cockpit-left" },
+        scoreRingSvg(audit.composite_score),
+        el("div", {},
+          el("div", { class: "quant-cockpit-title" },
+            el("strong", {}, `Quant Rank #${audit.rank} / ${audit.scored_count}`),
+            el("span", { class: "muted" }, ` · ${audit.model_name}`),
+          ),
+          forensicDots(audit.forensics || {}),
+        ),
+      ),
+      el("div", { class: "quant-cockpit-actions" },
+        el("button", {
+          type: "button",
+          class: "btn btn-secondary btn-sm",
+          onclick: async (ev) => {
+            const btn = ev.currentTarget;
+            try {
+              await fetchJSON("/api/watchlist", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ symbol, notes: "Added from Stock Cockpit" }),
+              });
+              btn.textContent = "✓ Watched";
+              btn.disabled = true;
+              toast(`Added ${symbol} to Watchlist`, { type: "success" });
+            } catch (err) {
+              toast(err.message, { type: "error" });
+            }
+          },
+        }, "+ Watch"),
+        el("button", {
+          type: "button",
+          class: "btn btn-secondary btn-sm",
+          onclick: () => {
+            sessionStorage.setItem("pending_audit_symbol", symbol);
+            navigate("#/screener");
+          },
+        }, "Quant Audit →"),
+        el("button", {
+          type: "button",
+          class: "btn btn-primary btn-sm",
+          onclick: () => {
+            navigate("#/new");
+            setTimeout(() => startAnalysis({ symbol, depth: "standard", asset_type: "stock", use_cache: true }), 60);
+          },
+        }, "Re-Analyze"),
+      ),
+    );
+    host.prepend(cockpit);
+    if ((audit.breakdown || []).length >= 3 && grid) {
+      grid.append(panel("Factor Profile vs. Median", factorRadarChart, audit));
+    }
+  } catch (_) {
+    /* symbol not in quant snapshot — omit silently */
+  }
+}
+
+function highlightKeywords(sentence, keywords) {
+  const wrap = el("span", {});
+  const kws = (keywords || []).filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!kws.length) {
+    wrap.textContent = sentence;
+    return wrap;
+  }
+  const escaped = kws.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const rx = new RegExp(`(${escaped.join("|")})`, "ig");
+  const parts = String(sentence).split(rx);
+  parts.forEach((part, idx) => {
+    if (idx % 2 === 1) wrap.append(el("mark", { class: "fdiff-mark" }, part));
+    else wrap.append(document.createTextNode(part));
+  });
+  return wrap;
 }
 
 function filingDiffPanel(symbol) {
@@ -140,32 +307,64 @@ function filingDiffPanel(symbol) {
       body.innerHTML = "";
       const lvl = data.risk_delta_level || "low";
       const badgeCls = lvl === "high" ? "badge-sell" : lvl === "elevated" ? "badge-neutral" : "badge-buy";
-      body.append(
-        el("div", { class: "freshness-row", style: "margin-bottom:10px" },
-          el("span", { class: `rec-badge ${badgeCls}` }, `Risk Delta: ${lvl.toUpperCase()}`),
-          el("span", { class: "chip" }, `${data.prior_filing?.filing_date || "?"} → ${data.latest_filing?.filing_date || "?"}`),
-          el("span", { class: "chip" }, `Item 1A +${data.item_1a?.added_count || 0} / -${data.item_1a?.removed_count || 0}`),
-          el("span", { class: "chip" }, `Item 7 +${data.item_7?.added_count || 0} / -${data.item_7?.removed_count || 0}`),
-        ),
+      const links = el("div", { class: "freshness-row", style: "margin-bottom:10px" },
+        el("span", { class: `rec-badge ${badgeCls}` }, `Risk Delta: ${lvl.toUpperCase()}`),
+        el("span", { class: "chip" }, `${data.prior_filing?.filing_date || "?"} → ${data.latest_filing?.filing_date || "?"}`),
+        el("span", { class: "chip" }, `Item 1A +${data.item_1a?.added_count || 0} / -${data.item_1a?.removed_count || 0}`),
+        el("span", { class: "chip" }, `Item 7 +${data.item_7?.added_count || 0} / -${data.item_7?.removed_count || 0}`),
       );
+      if (data.prior_filing?.url) {
+        links.append(el("a", { href: data.prior_filing.url, target: "_blank", rel: "noopener", class: "chip" }, `Prior ${formType} ↗`));
+      }
+      if (data.latest_filing?.url) {
+        links.append(el("a", { href: data.latest_filing.url, target: "_blank", rel: "noopener", class: "chip" }, `Latest ${formType} ↗`));
+      }
+      body.append(links);
       if (data.ai_summary?.summary) {
         body.append(el("p", { style: "margin:8px 0 12px" }, el("strong", {}, "AI Summary: "), data.ai_summary.summary));
       }
       const hits = data.red_flags || [];
       if (!hits.length) {
         body.append(el("p", { class: "muted" }, "No red-flag keywords matched in newly added sentences."));
-      } else {
-        for (const h of hits.slice(0, 15)) {
-          body.append(
+        return;
+      }
+
+      let activeCat = "all";
+      const hitsList = el("div", {});
+      const drawHits = () => {
+        hitsList.innerHTML = "";
+        const filtered = activeCat === "all" ? hits : hits.filter((h) => h.category === activeCat);
+        for (const h of filtered.slice(0, 20)) {
+          hitsList.append(
             el("div", { class: "fdiff-hit" },
               el("span", { class: `rec-badge ${h.severity === "high" ? "badge-sell" : "badge-neutral"}` }, h.label),
               " ",
               el("span", { class: "muted" }, `(${h.section}) `),
-              h.sentence,
+              highlightKeywords(h.sentence, h.matched_keywords),
             ),
           );
         }
+      };
+
+      const counts = data.red_flag_counts || {};
+      const pills = el("div", { class: "quick-pills", style: "margin-bottom:10px" });
+      const mkPill = (cat, label) => el("button", {
+        type: "button",
+        class: `pill-btn ${activeCat === cat ? "is-active" : ""}`,
+        onclick: () => {
+          activeCat = cat;
+          pills.querySelectorAll(".pill-btn").forEach((b) => b.classList.remove("is-active"));
+          pills.querySelector(`[data-cat="${cat}"]`)?.classList.add("is-active");
+          drawHits();
+        },
+        "data-cat": cat,
+      }, label);
+      pills.append(mkPill("all", `All (${hits.length})`));
+      for (const [cat, cnt] of Object.entries(counts)) {
+        pills.append(mkPill(cat, `${cat.replace(/_/g, " ")} (${cnt})`));
       }
+      body.append(pills, hitsList);
+      drawHits();
     } catch (err) {
       body.innerHTML = "";
       body.append(el("p", { class: "muted" }, `Filing diff unavailable: ${err.message}`));

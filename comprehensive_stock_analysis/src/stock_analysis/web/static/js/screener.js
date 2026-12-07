@@ -1,12 +1,23 @@
 // Interactive multi-factor Quantitative Screener (#/screener):
 // preset & saved models, debounced weight sliders, filters, windowed table,
 // Score Audit Drawer, Compare Mode, and Watchlist/Analyze quick actions.
-import { $, el, fetchJSON, fmtNum, fmtCompact, fmtMoney, debounce, navigate, sortByAccessor } from "./util.js";
+import { $, el, fetchJSON, fmtNum, fmtMoney, debounce, navigate, sortByAccessor } from "./util.js";
+import {
+  confirmModal,
+  exportTableCsv,
+  promptModal,
+  scoreMeter,
+  sicToSector,
+  toast,
+} from "./ui.js";
+import { UniverseTreemap } from "./treemap.js";
 import { startAnalysis } from "./analyze.js";
 
-const ROW_H = 38;
+let ROW_H = 40;
 const OVERSCAN = 12;
 const CORE_METRICS = ["market_cap", "close_price", "pe_ratio", "ev_to_ebitda", "fcf_yield", "roic", "revenue_growth_1y", "debt_to_equity"];
+let treemap = null;
+let viewMode = "table"; // "table" | "map"
 
 let initialized = false;
 let presets = [];
@@ -175,7 +186,33 @@ export async function loadScreener() {
     renderWeightsPanel();
   }
 
-  await runActiveQuery();
+  // Consume cross-view handoffs before scoring
+  const pendingModel = sessionStorage.getItem("pending_saved_model");
+  if (pendingModel && savedById[pendingModel]) {
+    sessionStorage.removeItem("pending_saved_model");
+    loadSpecIntoState(savedById[pendingModel], { savedModelId: pendingModel });
+  }
+  const pendingPeerSic = sessionStorage.getItem("pending_peer_sic");
+  if (pendingPeerSic) {
+    sessionStorage.removeItem("pending_peer_sic");
+    state.filters = [{ field: "sic", op: "eq", value: pendingPeerSic }];
+    renderFilterChips();
+  }
+  const pendingNl = sessionStorage.getItem("pending_nl_query");
+  if (pendingNl) {
+    sessionStorage.removeItem("pending_nl_query");
+    const nlIn = $("#nl-search-input");
+    if (nlIn) nlIn.value = pendingNl;
+    await executeNlString(pendingNl);
+  } else {
+    await runActiveQuery();
+  }
+
+  const pendingAudit = sessionStorage.getItem("pending_audit_symbol");
+  if (pendingAudit) {
+    sessionStorage.removeItem("pending_audit_symbol");
+    openAuditDrawer(pendingAudit);
+  }
 }
 
 function slugOf(name) {
@@ -289,6 +326,7 @@ function bindEvents() {
   $("#screener-search").oninput = debounce(() => {
     applyTextFilter();
     renderWindow();
+    if (viewMode === "map") renderMap();
   }, 100);
 
   $("#screener-filter-add").onclick = () => {
@@ -342,6 +380,79 @@ function bindEvents() {
 
   $("#audit-drawer-close").onclick = closeAuditDrawer;
   $("#screener-table-wrap").addEventListener("scroll", () => renderWindow(), { passive: true });
+
+  // View toggle: Table vs Universe Map
+  const setViewMode = (mode) => {
+    viewMode = mode;
+    $("#screener-view-table")?.classList.toggle("is-active", mode === "table");
+    $("#screener-view-map")?.classList.toggle("is-active", mode === "map");
+    $("#screener-table-card")?.classList.toggle("hidden", mode !== "table");
+    $("#screener-map-panel")?.classList.toggle("hidden", mode !== "map");
+    if (mode === "map") renderMap();
+  };
+  $("#screener-view-table")?.addEventListener("click", () => setViewMode("table"));
+  $("#screener-view-map")?.addEventListener("click", () => setViewMode("map"));
+  $("#map-group-by")?.addEventListener("change", () => renderMap());
+  $("#map-size-by")?.addEventListener("change", () => renderMap());
+  $("#map-color-by")?.addEventListener("change", () => renderMap());
+  window.addEventListener("themechange", () => {
+    if (viewMode === "map") renderMap();
+  });
+
+  // Row density toggle (Comfortable 40px / Compact 30px)
+  const applyDensity = (compact) => {
+    ROW_H = compact ? 30 : 40;
+    $("#screener-table-card")?.classList.toggle("is-compact", compact);
+    const btn = $("#screener-density");
+    if (btn) btn.textContent = compact ? "Comfortable Rows" : "Compact Rows";
+    renderWindow();
+  };
+  applyDensity(localStorage.getItem("screener_density") === "compact");
+  $("#screener-density")?.addEventListener("click", () => {
+    const next = ROW_H === 40;
+    localStorage.setItem("screener_density", next ? "compact" : "comfortable");
+    applyDensity(next);
+  });
+
+  // CSV Export
+  $("#screener-export-csv")?.addEventListener("click", () => {
+    const extra = activeDisplayCols();
+    const headers = ["Rank", "Ticker", "Company", "Score", "F-Score", "Altman Z", "Beneish M", ...extra];
+    const csvRows = filteredRows.map((r) => [
+      r.rank, r.ticker, r.name, r.composite_score, r.piotroski_f, r.altman_z, r.beneish_m,
+      ...extra.map((id) => r.metrics?.[id] ?? ""),
+    ]);
+    exportTableCsv(`screener_${slugOf(state.name)}.csv`, headers, csvRows);
+  });
+
+  // Backtest Handoff
+  $("#screener-backtest-btn")?.addEventListener("click", () => {
+    const handoff = {
+      name: state.name,
+      preset_id: state.presetId || null,
+      model_id: state.savedModelId || null,
+      model: currentModelSpec(),
+      filters: buildCombinedFilters(),
+    };
+    sessionStorage.setItem("pending_backtest_handoff", JSON.stringify(handoff));
+    navigate("#/backtest");
+  });
+}
+
+function renderMap() {
+  const canvas = $("#screener-map-canvas");
+  if (!canvas) return;
+  if (!treemap) {
+    treemap = new UniverseTreemap(canvas, $("#map-tooltip"), $("#map-breadcrumb"), {
+      onSelectSymbol: (sym) => openAuditDrawer(sym),
+    });
+  }
+  treemap.setData(filteredRows, {
+    groupBy: $("#map-group-by")?.value || "sector",
+    sizeBy: $("#map-size-by")?.value || "market_cap",
+    colorBy: $("#map-color-by")?.value || "composite_score",
+    searchQuery: $("#screener-search")?.value || "",
+  });
 }
 
 /* ── Weight sliders & column picker ─────────────────────────────────────── */
@@ -492,6 +603,7 @@ async function runScore() {
 
     renderTableHeader();
     renderWindow();
+    if (viewMode === "map") renderMap();
 
     if (state.auditSymbol && !$("#screener-audit-drawer").classList.contains("hidden")) {
       openAuditDrawer(state.auditSymbol);
@@ -737,8 +849,8 @@ function buildScoreRow(r) {
   const extra = activeDisplayCols();
   const isSelected = state.auditSymbol === r.ticker && !$("#screener-audit-drawer").classList.contains("hidden");
   return el("tr", { class: isSelected ? "is-selected" : "" },
-    el("td", { class: "num" }, r.rank),
-    el("td", {}, el("a", {
+    el("td", { class: "num sticky-col-1" }, r.rank),
+    el("td", { class: "sticky-col-2" }, el("a", {
       href: `#/report/${r.ticker}`,
       class: "wl-sym",
       onclick: (ev) => { ev.preventDefault(); navigate(`#/report/${r.ticker}`); },
@@ -746,15 +858,32 @@ function buildScoreRow(r) {
     el("td", { class: "screener-name", title: r.name }, r.name),
     el("td", { class: "num" }, el("button", {
       type: "button",
-      class: "score-pill",
+      class: "score-meter-btn",
       title: "Click for full factor breakdown & audit",
       onclick: () => openAuditDrawer(r.ticker),
-    }, fmtNum(r.composite_score, 1))),
-    el("td", { class: `num ${fScoreClass(r.piotroski_f)}` }, r.piotroski_f != null ? `${r.piotroski_f}/9` : "—"),
-    el("td", { class: `num ${altmanClass(r.altman_z)}` }, fmtNum(r.altman_z, 2)),
-    el("td", { class: `num ${beneishClass(r.beneish_m)}` }, fmtNum(r.beneish_m, 2)),
+    }, scoreMeter(r.composite_score))),
+    el("td", { class: "num" }, r.piotroski_f != null
+      ? el("span", { class: `fdot ${r.piotroski_f >= 7 ? "is-pos" : r.piotroski_f <= 3 ? "is-neg" : "is-warn"}` }, `${r.piotroski_f}/9`)
+      : "—"),
+    el("td", { class: "num" }, r.altman_z != null
+      ? el("span", { class: `fdot ${r.altman_z >= 2.99 ? "is-pos" : r.altman_z < 1.81 ? "is-neg" : "is-warn"}` }, fmtNum(r.altman_z, 2))
+      : "—"),
+    el("td", { class: "num" }, r.beneish_m != null
+      ? el("span", { class: `fdot ${r.beneish_m > -1.78 ? "is-neg" : "is-pos"}` }, fmtNum(r.beneish_m, 2))
+      : "—"),
     ...extra.map((id) => el("td", { class: "num" }, fmtMetricVal(id, r.metrics?.[id]))),
     el("td", { class: "wl-actions" },
+      r.sic ? el("button", {
+        type: "button",
+        class: "btn btn-ghost btn-xs",
+        title: `Filter to ${sicToSector(r.sic)} peers (SIC ${r.sic})`,
+        onclick: () => {
+          state.filters = [{ field: "sic", op: "eq", value: r.sic }];
+          renderFilterChips();
+          runActiveQuery();
+          toast(`Filtered to ${r.ticker} peers (${sicToSector(r.sic)})`);
+        },
+      }, "Peers") : null,
       el("button", {
         type: "button",
         class: "btn btn-ghost btn-xs",
@@ -904,7 +1033,12 @@ async function onSaveModel() {
   const defaultName = state.savedModelId && savedById[state.savedModelId]
     ? savedById[state.savedModelId].name
     : `${state.name} Custom`;
-  const name = window.prompt("Save scoring model as:", defaultName);
+  const name = await promptModal({
+    title: "Save Scoring Model",
+    label: "Model Name",
+    defaultValue: defaultName,
+    confirmLabel: "Save Model",
+  });
   if (!name || !name.trim()) return;
 
   const spec = currentModelSpec();
@@ -937,15 +1071,22 @@ async function onSaveModel() {
     savedById = Object.fromEntries(savedModels.map((m) => [m.id, m]));
     populateDropdowns();
     loadSpecIntoState(saved, { savedModelId: saved.id });
+    toast(`Saved model "${saved.name}"`, { type: "success" });
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
 }
 
 async function onDeleteModel() {
   if (!state.savedModelId) return;
   const target = savedById[state.savedModelId];
-  if (!window.confirm(`Delete saved model "${target?.name || state.savedModelId}"?`)) return;
+  const ok = await confirmModal({
+    title: "Delete Saved Model",
+    message: `Delete saved model "${target?.name || state.savedModelId}"?`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
   try {
     await fetchJSON(`/api/screener/models/${state.savedModelId}`, { method: "DELETE" });
     savedModels = await fetchJSON("/api/screener/models");
@@ -954,8 +1095,9 @@ async function onDeleteModel() {
     const def = presetsById["weighted_ranking"] || presets[0];
     if (def) loadSpecIntoState(def, { presetId: def.id || "weighted_ranking" });
     runActiveQuery();
+    toast("Model deleted", { type: "info" });
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
 }
 
@@ -970,8 +1112,9 @@ async function quickWatch(symbol, btn) {
       btn.textContent = "✓ Watched";
       btn.disabled = true;
     }
+    toast(`Added ${symbol} to watchlist`, { type: "success" });
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
 }
 
@@ -984,6 +1127,36 @@ function quickAnalyze(symbol) {
 
 /* ── Phase E: NL Search & Formula Sandbox ───────────────────────────────── */
 
+function insertAtCursor(input, snippet) {
+  if (!input) return;
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  input.value = input.value.slice(0, start) + snippet + input.value.slice(end);
+  const pos = start + snippet.length;
+  input.focus();
+  input.setSelectionRange(pos, pos);
+}
+
+function renderFormulaQuickChips() {
+  const host = $("#formula-quick-chips");
+  if (!host || host.childElementCount) return;
+  const tokens = [
+    "roic", "fcf_yield", "pe_ratio", "ev_to_ebitda",
+    "operating_margin", "revenue_growth_1y", "debt_to_equity", "return_6m",
+    "clip(, 0, 1)", "log()", "sqrt()", "abs()", "min(, )", "max(, )",
+  ];
+  host.append(el("span", { class: "muted", style: "font-size:11.5px;margin-right:4px" }, "Insert:"));
+  for (const tk of tokens) {
+    host.append(
+      el("button", {
+        type: "button",
+        class: "pill-btn",
+        onclick: () => insertAtCursor($("#formula-expr"), tk),
+      }, tk)
+    );
+  }
+}
+
 function bindPhaseEEvents() {
   const nlForm = $("#nl-search-form");
   if (nlForm) nlForm.addEventListener("submit", onNlSearchSubmit);
@@ -994,7 +1167,10 @@ function bindPhaseEEvents() {
       const panel = $("#formula-panel");
       if (!panel) return;
       const opening = panel.classList.toggle("hidden") === false;
-      if (opening) refreshFormulaList();
+      if (opening) {
+        renderFormulaQuickChips();
+        refreshFormulaList();
+      }
     });
   }
   const fVal = $("#formula-validate");
@@ -1005,12 +1181,14 @@ function bindPhaseEEvents() {
 
 async function onNlSearchSubmit(e) {
   e.preventDefault();
-  const input = $("#nl-search-input");
+  const q = ($("#nl-search-input")?.value || "").trim();
+  if (q) await executeNlString(q);
+}
+
+async function executeNlString(q) {
   const meta = $("#nl-search-meta");
   const chipsHost = $("#nl-search-chips");
-  const q = (input?.value || "").trim();
-  if (!q) return;
-
+  if (!meta || !chipsHost) return;
   meta.textContent = "Parsing query…";
   chipsHost.innerHTML = "";
   try {
@@ -1023,14 +1201,6 @@ async function onNlSearchSubmit(e) {
     meta.textContent = `${badge} · ${resp.count} matches (${resp.latency_ms} ms)` +
       (resp.ast?.explanation ? ` — ${resp.ast.explanation}` : "");
 
-    const chips = resp.chips || [];
-    for (const ch of chips) {
-      chipsHost.append(
-        el("span", { class: "chip" }, ch.label)
-      );
-    }
-
-    // Apply parsed preset / filters directly to the live Screener
     if (resp.ast?.preset_id && presetsById[resp.ast.preset_id]) {
       loadSpecIntoState(presetsById[resp.ast.preset_id], { presetId: resp.ast.preset_id });
     }
@@ -1045,10 +1215,28 @@ async function onNlSearchSubmit(e) {
     for (const c of resp.ast?.conditions || []) {
       newFilters.push({ field: c.metric_id, op: opMap[c.op] || c.op, value: c.value });
     }
-    if (newFilters.length) {
-      state.filters = newFilters;
-      renderFilterChips();
-    }
+    state.filters = newFilters;
+    renderFilterChips();
+
+    const chips = resp.chips || [];
+    chips.forEach((ch) => {
+      chipsHost.append(
+        el("span", { class: "symbol-chip" },
+          ch.label,
+          el("button", {
+            type: "button",
+            title: "Remove filter",
+            onclick: (ev) => {
+              ev.currentTarget.closest(".symbol-chip")?.remove();
+              state.filters = state.filters.filter((f) => f.field !== ch.field);
+              renderFilterChips();
+              runActiveQuery();
+            },
+          }, "×"),
+        )
+      );
+    });
+
     await runActiveQuery();
   } catch (err) {
     meta.textContent = `Search failed: ${err.message}`;

@@ -975,8 +975,8 @@ class FreeNewsTool(BaseTool):
 
             encoded_symbol = _url_quote(symbol)
 
-            if not query:
-                query = f"{symbol} stock news"
+            search_q = query.strip() if query else f"{symbol} stock"
+            query = search_q
 
             news_data = []
             # Tracks whether at least one source attempt completed without
@@ -993,7 +993,7 @@ class FreeNewsTool(BaseTool):
                 try:
                     gn_url = (
                         "https://news.google.com/rss/search?q="
-                        + _url_quote(f"{symbol} stock")
+                        + _url_quote(search_q)
                         + "&hl=en-US&gl=US&ceid=US:en"
                     )
                     gn_resp = _http.get(gn_url, timeout=15)
@@ -1027,7 +1027,7 @@ class FreeNewsTool(BaseTool):
                 (
                     "Bing News",
                     "https://www.bing.com/news/search?q="
-                    + _url_quote(f"{symbol} stock")
+                    + _url_quote(search_q)
                     + "&format=rss",
                 ),
                 (
@@ -1070,6 +1070,15 @@ class FreeNewsTool(BaseTool):
                 "https://feeds.marketwatch.com/marketwatch/marketpulse/",
                 "https://feeds.bloomberg.com/markets/news.rss",
             ]
+            if len(symbol) <= 2:
+                _ticker_re = re.compile(
+                    rf"(?:\$|NYSE:\s*|NASDAQ:\s*|\(){re.escape(symbol)}"
+                    rf"(?=\)|[^A-Za-z0-9._/-]|$)"
+                )
+            else:
+                _ticker_re = re.compile(
+                    rf"(?<![A-Za-z0-9._/-]){re.escape(symbol)}" rf"(?![A-Za-z0-9._/-])"
+                )
 
             for feed_url in rss_feeds if feedparser is not None else []:
                 try:
@@ -1077,15 +1086,12 @@ class FreeNewsTool(BaseTool):
                     tert_resp.raise_for_status()
                     feed = feedparser.parse(tert_resp.content)
                     for entry in feed.entries[: limit // len(rss_feeds)]:
-                        # Check if the symbol is mentioned in the title or summary
+                        # Check strict ticker boundary in title/summary/description
                         title = entry.get("title", "")
                         summary = entry.get("summary", "")
+                        desc = entry.get("description", "")
 
-                        if (
-                            symbol.lower() in title.lower()
-                            or symbol.lower() in summary.lower()
-                            or symbol.lower() in entry.get("description", "").lower()
-                        ):
+                        if _ticker_re.search(f"{title} {summary} {desc}"):
 
                             # Extract published date
                             published_at = datetime.now()

@@ -3,13 +3,15 @@
 import {
   $,
   $$,
+  attachSortHeaders,
   el,
   fetchJSON,
   fmtNum,
-  makeSortable,
+  sortByAccessor,
   theme,
   timeAgo,
 } from "./util.js";
+import { exportTableCsv, toast } from "./ui.js";
 
 const MONTHS = [
   "Jan",
@@ -31,6 +33,8 @@ let pollTimer = null;
 let activeCharts = [];
 let currentResult = null;
 let currentTrades = [];
+let equityLogScale = false;
+let pendingHandoff = null;
 
 function destroyCharts() {
   for (const ch of activeCharts) {
@@ -201,13 +205,25 @@ function renderOverview(res) {
 
   const eqCanvas = el("canvas");
   const ddCanvas = el("canvas");
+  const scaleBtn = el(
+    "button",
+    {
+      type: "button",
+      class: "btn btn-ghost btn-sm",
+      onclick: () => {
+        equityLogScale = !equityLogScale;
+        renderOverview(res);
+      },
+    },
+    equityLogScale ? "Scale: Log" : "Scale: Linear"
+  );
   const chartsGrid = el(
     "div",
     { class: "bt-charts-grid" },
     el(
       "div",
       { class: "panel bt-chart-panel" },
-      el("h3", {}, "Equity Curve (Base = 100)"),
+      el("div", { class: "panel-head" }, el("h3", {}, "Equity Curve (Base = 100)"), scaleBtn),
       el("div", { class: "bt-chart-box" }, eqCanvas)
     ),
     el(
@@ -222,32 +238,48 @@ function renderOverview(res) {
   const th = theme();
   const eq = m.equity_curve || [];
   const bm = m.benchmark_curve || [];
-  if (eq.length) {
-    makeLineChart(
-      eqCanvas,
-      eq.map((p) => p.date),
-      [
-        {
-          label: res.model_name || "Strategy",
-          data: eq.map((p) => p.value),
-          borderColor: th.accent,
-          backgroundColor: th.accent + "22",
-          borderWidth: 2,
-          pointRadius: 0,
-          tension: 0.15,
+  if (eq.length && typeof Chart !== "undefined") {
+    const ch = new Chart(eqCanvas.getContext("2d"), {
+      type: "line",
+      data: {
+        labels: eq.map((p) => p.date),
+        datasets: [
+          {
+            label: res.model_name || "Strategy",
+            data: eq.map((p) => p.value),
+            borderColor: th.accent,
+            backgroundColor: th.accent + "22",
+            borderWidth: 2,
+            pointRadius: 0,
+            tension: 0.15,
+          },
+          {
+            label: "SPY",
+            data: bm.map((p) => p.value),
+            borderColor: th.faint,
+            borderDash: [5, 4],
+            borderWidth: 1.75,
+            pointRadius: 0,
+            tension: 0.15,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { labels: { color: th.text, boxWidth: 12 } } },
+        scales: {
+          x: { ticks: { color: th.faint, maxTicksLimit: 10 }, grid: { color: th.grid } },
+          y: {
+            type: equityLogScale ? "logarithmic" : "linear",
+            ticks: { color: th.faint, callback: (v) => fmtNum(v, 0) },
+            grid: { color: th.grid },
+          },
         },
-        {
-          label: "SPY",
-          data: bm.map((p) => p.value),
-          borderColor: th.faint,
-          borderDash: [5, 4],
-          borderWidth: 1.75,
-          pointRadius: 0,
-          tension: 0.15,
-        },
-      ],
-      (v) => fmtNum(v, 0)
-    );
+      },
+    });
+    activeCharts.push(ch);
   }
 
   const dd = m.drawdown_curve || [];
@@ -273,6 +305,7 @@ function renderOverview(res) {
 
   const annual = m.annual_returns || [];
   if (annual.length) {
+    const annCanvas = el("canvas");
     const tbl = el(
       "table",
       { class: "peers" },
@@ -306,11 +339,51 @@ function renderOverview(res) {
     root.append(
       el(
         "div",
-        { class: "panel", style: "margin-top:16px" },
-        el("h3", {}, "Annual Returns"),
-        el("div", { style: "overflow-x:auto;margin-top:10px" }, tbl)
+        { class: "bt-charts-grid", style: "margin-top:16px" },
+        el(
+          "div",
+          { class: "panel bt-chart-panel" },
+          el("h3", {}, "Annual Returns Comparison (%)"),
+          el("div", { class: "bt-chart-box" }, annCanvas)
+        ),
+        el(
+          "div",
+          { class: "panel" },
+          el("h3", {}, "Annual Returns"),
+          el("div", { style: "overflow-x:auto;margin-top:10px" }, tbl)
+        )
       )
     );
+    if (typeof Chart !== "undefined") {
+      const barCh = new Chart(annCanvas.getContext("2d"), {
+        type: "bar",
+        data: {
+          labels: annual.map((r) => String(r.year)),
+          datasets: [
+            {
+              label: res.model_name || "Strategy",
+              data: annual.map((r) => r.portfolio_pct),
+              backgroundColor: th.accent,
+            },
+            {
+              label: "SPY",
+              data: annual.map((r) => r.spy_pct),
+              backgroundColor: th.faint + "88",
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: th.text } } },
+          scales: {
+            x: { ticks: { color: th.faint }, grid: { color: th.grid } },
+            y: { ticks: { color: th.faint, callback: (v) => `${v}%` }, grid: { color: th.grid } },
+          },
+        },
+      });
+      activeCharts.push(barCh);
+    }
   }
 }
 
@@ -393,41 +466,67 @@ function renderTrades(res) {
     return;
   }
 
+  let exitMode = "all";
+  let sortAcc = null;
+  let sortDir = 1;
+
   const filterInput = el("input", {
     type: "search",
     class: "filter-input",
     placeholder: "Filter by ticker…",
-    style: "max-width:220px",
+    style: "max-width:200px",
   });
   const countLabel = el("span", { class: "muted" });
-  const tbody = el("tbody");
-  const tbl = el(
-    "table",
-    { class: "peers" },
-    el(
-      "thead",
-      {},
-      el(
-        "tr",
-        {},
-        el("th", {}, "Entry Month"),
-        el("th", {}, "Exit Month"),
-        el("th", {}, "Ticker"),
-        el("th", {}, "Rank"),
-        el("th", {}, "Score"),
-        el("th", {}, "Weight"),
-        el("th", {}, "Return"),
-        el("th", {}, "Exit Reason")
-      )
-    ),
-    tbody
+  const exportBtn = el(
+    "button",
+    {
+      type: "button",
+      class: "btn btn-ghost btn-sm",
+      onclick: () => {
+        exportTableCsv(
+          "backtest_trades.csv",
+          ["Entry Month", "Exit Month", "Ticker", "Rank", "Score", "Weight %", "Return %", "Exit Reason"],
+          currentTrades.map((t) => [
+            t.month, t.exit_month, t.ticker, t.rank, t.composite_score,
+            ((t.weight || 0) * 100).toFixed(2), t.return_pct, t.exit_reason || "rebalance",
+          ])
+        );
+      },
+    },
+    "Export CSV"
   );
+
+  const thead = el(
+    "thead",
+    {},
+    el(
+      "tr",
+      {},
+      el("th", {}, "Entry Month"),
+      el("th", {}, "Exit Month"),
+      el("th", {}, "Ticker"),
+      el("th", {}, "Rank"),
+      el("th", {}, "Score"),
+      el("th", {}, "Weight"),
+      el("th", {}, "Return"),
+      el("th", {}, "Exit Reason")
+    )
+  );
+  const tbody = el("tbody");
+  const tbl = el("table", { class: "peers" }, thead, tbody);
 
   const drawRows = () => {
     const q = filterInput.value.trim().toUpperCase();
-    const filtered = q
+    let filtered = q
       ? currentTrades.filter((t) => String(t.ticker || "").toUpperCase().includes(q))
       : currentTrades;
+    if (exitMode === "rebalance") {
+      filtered = filtered.filter((t) => (t.exit_reason || "rebalance") === "rebalance");
+    } else if (exitMode === "delist") {
+      filtered = filtered.filter((t) => String(t.exit_reason || "").startsWith("delist"));
+    }
+    if (sortAcc) filtered = sortByAccessor(filtered, sortAcc, sortDir);
+
     const shown = filtered.slice(0, 500);
     countLabel.textContent =
       filtered.length > 500
@@ -452,9 +551,46 @@ function renderTrades(res) {
     }
   };
 
+  attachSortHeaders(
+    thead,
+    [
+      (t) => t.month,
+      (t) => t.exit_month,
+      (t) => t.ticker,
+      (t) => t.rank,
+      (t) => t.composite_score,
+      (t) => t.weight,
+      (t) => t.return_pct,
+      (t) => t.exit_reason || "rebalance",
+    ],
+    (acc, dir) => {
+      sortAcc = acc;
+      sortDir = dir;
+      drawRows();
+    }
+  );
   filterInput.addEventListener("input", drawRows);
+
+  const pills = el("div", { class: "quick-pills" });
+  for (const [m, lbl] of [["all", "All"], ["rebalance", "Rebalance"], ["delist", "Delistings"]]) {
+    pills.append(
+      el(
+        "button",
+        {
+          type: "button",
+          class: `pill-btn ${exitMode === m ? "is-active" : ""}`,
+          onclick: (ev) => {
+            exitMode = m;
+            pills.querySelectorAll(".pill-btn").forEach((b) => b.classList.remove("is-active"));
+            ev.currentTarget.classList.add("is-active");
+            drawRows();
+          },
+        },
+        lbl
+      )
+    );
+  }
   drawRows();
-  makeSortable(tbl);
 
   root.append(
     el(
@@ -467,7 +603,7 @@ function renderTrades(res) {
             "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap",
         },
         el("h3", {}, "Rebalance Trade Log"),
-        el("div", { style: "display:flex;align-items:center;gap:12px" }, countLabel, filterInput)
+        el("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" }, pills, countLabel, filterInput, exportBtn)
       ),
       el("div", { style: "overflow-x:auto;margin-top:10px" }, tbl)
     )
@@ -685,18 +821,62 @@ function renderMonteCarlo(res) {
       )
     )
   );
+  const mcCanvas = el("canvas");
   root.append(
     el(
       "div",
-      { class: "panel", style: "margin-top:14px" },
+      { class: "bt-charts-grid", style: "margin-top:14px" },
       el(
-        "h3",
-        {},
-        `Circular Block-Bootstrap Percentiles (${mc.simulations} sims, ${mc.block_size}-month blocks, seed ${mc.seed})`
+        "div",
+        { class: "panel bt-chart-panel" },
+        el("h3", {}, "Bootstrap Distribution (5th – 95th Percentile)"),
+        el("div", { class: "bt-chart-box" }, mcCanvas)
       ),
-      el("div", { style: "overflow-x:auto;margin-top:10px" }, tbl)
+      el(
+        "div",
+        { class: "panel" },
+        el(
+          "h3",
+          {},
+          `Circular Block-Bootstrap Percentiles (${mc.simulations} sims, ${mc.block_size}-month blocks, seed ${mc.seed})`
+        ),
+        el("div", { style: "overflow-x:auto;margin-top:10px" }, tbl)
+      )
     )
   );
+  if (typeof Chart !== "undefined") {
+    const th = theme();
+    const keys = ["p5", "p25", "p50", "p75", "p95"];
+    const mcCh = new Chart(mcCanvas.getContext("2d"), {
+      type: "bar",
+      data: {
+        labels: ["5th pct", "25th pct", "50th pct (Med)", "75th pct", "95th pct"],
+        datasets: [
+          {
+            label: "CAGR %",
+            data: keys.map((k) => cagrP[k]),
+            backgroundColor: th.accent,
+          },
+          {
+            label: "Max Drawdown %",
+            data: keys.map((k) => mddP[k]),
+            backgroundColor: th.neg + "aa",
+          },
+        ],
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: th.text } } },
+        scales: {
+          x: { ticks: { color: th.faint, callback: (v) => `${v}%` }, grid: { color: th.grid } },
+          y: { ticks: { color: th.faint }, grid: { color: th.grid } },
+        },
+      },
+    });
+    activeCharts.push(mcCh);
+  }
 }
 
 function renderResult(res) {
@@ -812,9 +992,10 @@ async function refreshRunsList() {
                 await fetchJSON(`/api/backtest/${encodeURIComponent(r.id)}`, {
                   method: "DELETE",
                 });
+                toast("Backtest run deleted", { type: "info" });
                 refreshRunsList();
               } catch (err) {
-                alert(`Delete failed: ${err.message}`);
+                toast(`Delete failed: ${err.message}`, { type: "error" });
               }
             },
           },
@@ -846,7 +1027,7 @@ async function refreshRunsList() {
 async function onSubmit(e) {
   e.preventDefault();
   const selVal = $("#bt-model").value || "";
-  if (!selVal) return;
+  if (!selVal && !pendingHandoff) return;
 
   const payload = {
     lookback_years: Number($("#bt-lookback").value || 10),
@@ -857,7 +1038,14 @@ async function onSubmit(e) {
     run_walk_forward: $("#bt-wf").checked,
     run_monte_carlo: $("#bt-mc").checked,
   };
-  if (selVal.startsWith("preset:")) {
+  if (pendingHandoff && selVal === "__handoff__") {
+    if (pendingHandoff.model) payload.model = pendingHandoff.model;
+    else if (pendingHandoff.model_id) payload.model_id = pendingHandoff.model_id;
+    else if (pendingHandoff.preset_id) payload.preset_id = pendingHandoff.preset_id;
+    if (Array.isArray(pendingHandoff.filters) && pendingHandoff.filters.length) {
+      payload.filters = pendingHandoff.filters;
+    }
+  } else if (selVal.startsWith("preset:")) {
     payload.preset_id = selVal.slice("preset:".length);
   } else if (selVal.startsWith("model:")) {
     payload.model_id = selVal.slice("model:".length);
@@ -886,10 +1074,29 @@ function bindEvents() {
   });
 }
 
+function applyPendingHandoff() {
+  const raw = sessionStorage.getItem("pending_backtest_handoff");
+  if (!raw) return;
+  sessionStorage.removeItem("pending_backtest_handoff");
+  try {
+    pendingHandoff = JSON.parse(raw);
+    const sel = $("#bt-model");
+    if (sel && pendingHandoff) {
+      const opt = el("option", { value: "__handoff__" }, `Screener: ${pendingHandoff.name || "Custom Model"}`);
+      sel.prepend(opt);
+      sel.value = "__handoff__";
+      toast(`Loaded "${pendingHandoff.name || "Screener model"}" — click Run Backtest`, { type: "info" });
+    }
+  } catch (_) {
+    pendingHandoff = null;
+  }
+}
+
 export async function loadBacktest() {
   if (!initialized) {
     initialized = true;
     bindEvents();
   }
   await Promise.all([refreshPitStatus(), populateModels(), refreshRunsList()]);
+  applyPendingHandoff();
 }

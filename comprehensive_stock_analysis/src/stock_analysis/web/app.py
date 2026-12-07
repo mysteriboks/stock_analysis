@@ -17,6 +17,7 @@ from .routes import (
     backtest,
     compare,
     disclosures,
+    dossier,
     filing_diff,
     formulas,
     history,
@@ -94,6 +95,7 @@ app.include_router(compare.router)
 app.include_router(scorecard.router)
 app.include_router(screener.router)
 app.include_router(disclosures.router)
+app.include_router(dossier.router)
 app.include_router(backtest.router)
 app.include_router(formulas.router)
 app.include_router(nl_search.router)

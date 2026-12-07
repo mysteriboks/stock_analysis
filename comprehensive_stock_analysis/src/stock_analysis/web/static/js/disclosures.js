@@ -2,9 +2,13 @@
 // Form 4 insiders, 13F super investors + QoQ drill-down, 60-day convergence,
 // and provider-gated Congress STOCK Act trades.
 import { $, $$, el, fetchJSON, fmtNum, fmtMoney, debounce, navigate, makeSortable } from "./util.js";
+import { exportTableCsv, smartJumpToSymbol, toast } from "./ui.js";
+import { startAnalysis } from "./analyze.js";
 
 let initialized = false;
 let activeTab = "insiders";
+let insQuickMode = "all";
+let lastInsiders = [];
 
 function bindEvents() {
   $$("#disc-tabs [data-disc-tab]").forEach((btn) => {
@@ -16,6 +20,20 @@ function bindEvents() {
   $("#disc-ins-min-usd").oninput = reloadIns;
   $("#disc-ins-open-only").onchange = loadInsiders;
   $("#disc-ins-refresh").onclick = loadInsiders;
+  $("#disc-ins-csv")?.addEventListener("click", () => {
+    exportTableCsv(
+      "insider_filings.csv",
+      ["Date", "Symbol", "Insider", "Role", "Code", "Shares", "Price", "USD Value", "EDGAR"],
+      lastInsiders.map((r) => [r.tx_date, r.symbol, r.insider_name, r.role_bucket, r.tx_code, r.shares, r.price, r.usd_value, r.edgar_url])
+    );
+  });
+  $$("#disc-ins-quick .pill-btn").forEach((btn) => {
+    btn.onclick = () => {
+      insQuickMode = btn.dataset.insQuick || "all";
+      $$("#disc-ins-quick .pill-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+      loadInsiders();
+    };
+  });
 
   $("#disc-mgr-detail-close").onclick = () => $("#disc-mgr-detail").classList.add("hidden");
   $("#disc-conv-min").onchange = loadConvergence;
@@ -54,10 +72,11 @@ async function loadInsiders() {
   const params = new URLSearchParams();
   const sym = ($("#disc-ins-symbol").value || "").trim().toUpperCase();
   const role = $("#disc-ins-role").value;
-  const minUsd = $("#disc-ins-min-usd").value;
+  let minUsd = $("#disc-ins-min-usd").value;
   const openOnly = $("#disc-ins-open-only").checked;
   if (sym) params.set("symbol", sym);
   if (role) params.set("role", role);
+  if (insQuickMode === "big" && (!minUsd || Number(minUsd) < 100000)) minUsd = "100000";
   if (minUsd) params.set("min_usd", minUsd);
   params.set("open_market_only", String(openOnly));
 
@@ -66,7 +85,11 @@ async function loadInsiders() {
     data = await fetchJSON(`/api/disclosures/insiders?${params}`);
   } catch (_) { data = { items: [] }; }
 
-  const items = data.items || [];
+  let items = data.items || [];
+  if (insQuickMode === "buys") items = items.filter((r) => String(r.tx_code).toUpperCase() === "P");
+  if (insQuickMode === "csuite") items = items.filter((r) => ["CEO", "CFO"].includes(String(r.role_bucket || "").toUpperCase()));
+  lastInsiders = items;
+
   $("#disc-ins-empty").classList.toggle("hidden", items.length > 0);
   const table = $("#disc-ins-table");
   makeSortable(table.querySelector("thead"), $("#disc-ins-body"), items, (r) => {
@@ -130,9 +153,11 @@ async function loadSuperInvestors() {
         el("span", { class: "lbl" }, "Reported AUM"),
         el("span", { class: "num" }, m.total_value_usd ? fmtMoney(m.total_value_usd) : "—"),
       ),
-      el("div", { class: "rc-row" },
-        el("span", { class: "lbl" }, "QoQ New / Add"),
-        el("span", { class: "num pos" }, `+${m.new_count || 0} / +${m.add_count || 0}`),
+      el("div", { class: "mgr-qoq-pills" },
+        el("span", { class: "rec-badge badge-buy" }, `+${m.new_count || 0} New`),
+        el("span", { class: "rec-badge badge-buy" }, `+${m.add_count || 0} Add`),
+        el("span", { class: "rec-badge badge-sell" }, `${m.trim_count || 0} Trim`),
+        el("span", { class: "rec-badge badge-neutral" }, `${m.exit_count || 0} Exit`),
       ),
     ));
   }
@@ -172,6 +197,13 @@ async function openManagerDetail(cik) {
 
 /* ── Convergence Signals ────────────────────────────────────────────────── */
 
+function convFamilyDot(active, label) {
+  return el("span", { class: `conv-family ${active ? "is-on" : ""}`, title: label },
+    el("span", { class: `conv-dot ${active ? "is-on" : ""}` }),
+    el("span", { class: "conv-lbl" }, label)
+  );
+}
+
 async function loadConvergence() {
   const minScore = $("#disc-conv-min").value || "2";
   let data = { items: [] };
@@ -191,21 +223,47 @@ async function loadConvergence() {
     if (fams.quant_top_decile) parts.push(`Quant #${fams.quant_top_decile.rank}`);
     return el("tr", {},
       el("td", {}, symLink(r.symbol)),
-      el("td", { class: "num" }, el("span", { class: "conv-pill" }, `${r.score} / 4`)),
-      el("td", {}, flagBadge(r.insider_flag)),
-      el("td", {}, flagBadge(r.super_investor_flag)),
-      el("td", {}, flagBadge(r.congress_flag)),
-      el("td", {}, flagBadge(r.quant_flag)),
+      el("td", { class: "num" }, el("span", { class: `rec-badge ${r.score >= 3 ? "badge-buy" : "badge-neutral"}` }, `${r.score} / 4`)),
+      el("td", {}, el("div", { class: "conv-matrix" },
+        convFamilyDot(r.insider_flag, "Insider"),
+        convFamilyDot(r.super_investor_flag, "13F"),
+        convFamilyDot(r.congress_flag, "Congress"),
+        convFamilyDot(r.quant_flag, "Quant"),
+      )),
       el("td", { class: "muted", style: "white-space:normal;font-size:12px" }, parts.join(" · ")),
+      el("td", { class: "wl-actions" },
+        el("button", {
+          type: "button",
+          class: "btn btn-ghost btn-xs",
+          onclick: async (ev) => {
+            const btn = ev.currentTarget;
+            try {
+              await fetchJSON("/api/watchlist", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ symbol: r.symbol, notes: `Convergence ${r.score}/4` }),
+              });
+              btn.textContent = "✓ Watched";
+              btn.disabled = true;
+              toast(`Added ${r.symbol} to Watchlist`, { type: "success" });
+            } catch (err) {
+              toast(err.message, { type: "error" });
+            }
+          },
+        }, "+ Watch"),
+        el("button", {
+          type: "button",
+          class: "btn btn-secondary btn-xs",
+          onclick: () => {
+            navigate("#/new");
+            setTimeout(() => startAnalysis({ symbol: r.symbol, depth: "standard", asset_type: "stock", use_cache: true }), 60);
+          },
+        }, "Analyze"),
+      ),
     );
   }, [
-    (r) => r.symbol, (r) => r.score, (r) => Number(r.insider_flag),
-    (r) => Number(r.super_investor_flag), (r) => Number(r.congress_flag), (r) => Number(r.quant_flag), null,
+    (r) => r.symbol, (r) => r.score, null, null, null,
   ]);
-}
-
-function flagBadge(on) {
-  return el("span", { class: `rec-badge ${on ? "badge-buy" : "badge-neutral"}` }, on ? "YES" : "—");
 }
 
 /* ── Congress Tracker ───────────────────────────────────────────────────── */
@@ -246,6 +304,6 @@ function symLink(sym) {
   return el("a", {
     href: `#/report/${sym}`,
     class: "wl-sym",
-    onclick: (ev) => { ev.preventDefault(); navigate(`#/report/${sym}`); },
+    onclick: (ev) => { ev.preventDefault(); smartJumpToSymbol(sym); },
   }, sym);
 }

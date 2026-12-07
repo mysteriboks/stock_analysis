@@ -196,12 +196,34 @@ async function loadPortfolioXray() {
   await renderTlhPanel();
 }
 
+let tlhMinUsd = 250;
+let tlhMinPct = 5;
+
 async function renderTlhPanel() {
   const host = $("#portfolio-tlh");
   if (!host) return;
   try {
-    const data = await fetchJSON("/api/portfolio/tlh");
+    const params = new URLSearchParams({
+      min_loss_usd: String(tlhMinUsd),
+      min_loss_pct: String(tlhMinPct),
+    });
+    const data = await fetchJSON(`/api/portfolio/tlh?${params}`);
     const cands = data.candidates || [];
+    const stLoss = cands.filter((c) => c.term === "short_term").reduce((s, c) => s + Math.abs(c.unrealized_loss || 0), 0);
+    const ltLoss = cands.filter((c) => c.term === "long_term").reduce((s, c) => s + Math.abs(c.unrealized_loss || 0), 0);
+
+    const usdIn = el("input", { type: "number", min: "0", step: "50", value: String(tlhMinUsd), class: "tlh-thresh-in" });
+    const pctIn = el("input", { type: "number", min: "0", step: "1", value: String(tlhMinPct), class: "tlh-thresh-in" });
+    const applyBtn = el("button", {
+      type: "button",
+      class: "btn btn-secondary btn-sm",
+      onclick: () => {
+        tlhMinUsd = Math.max(0, Number(usdIn.value || 0));
+        tlhMinPct = Math.max(0, Number(pctIn.value || 0));
+        renderTlhPanel();
+      },
+    }, "Apply");
+
     host.classList.remove("hidden");
     host.innerHTML = "";
     const body = cands.length
@@ -227,11 +249,25 @@ async function renderTlhPanel() {
 
     host.append(
       el("div", { class: "panel" },
-        el("div", { class: "panel-head" },
-          el("h3", {}, "Tax-Loss Harvesting Candidates"),
-          el("span", { class: "muted" }, `Harvestable loss: ${fmtMoney(data.total_harvestable_loss)}`),
+        el("div", { class: "panel-toolbar" },
+          el("div", {},
+            el("h3", {}, "Tax-Loss Harvesting Candidates"),
+            el("p", { class: "panel-sub" }, "Informational FIFO lot estimate only — not tax advice; consult a tax professional before executing wash-sale-sensitive trades."),
+          ),
+          el("div", { class: "tlh-controls" },
+            el("label", { class: "muted", style: "font-size:12px" }, "Min $ ", usdIn),
+            el("label", { class: "muted", style: "font-size:12px" }, "Min % ", pctIn),
+            applyBtn,
+          ),
         ),
-        el("p", { class: "panel-sub" }, "Informational FIFO lot estimate only — not tax advice; consult a tax professional before executing wash-sale-sensitive trades."),
+        el("div", { class: "freshness-row", style: "margin-top:8px" },
+          el("span", { class: "chip" }, `Total Harvestable: ${fmtMoney(data.total_harvestable_loss)}`),
+          el("span", { class: "chip" }, `Short-Term: ${fmtMoney(stLoss)}`),
+          el("span", { class: "chip" }, `Long-Term: ${fmtMoney(ltLoss)}`),
+          data.wash_sale_flagged_count > 0
+            ? el("span", { class: "rec-badge badge-sell" }, `${data.wash_sale_flagged_count} Wash-Sale Risk`)
+            : null,
+        ),
         body,
       ),
     );
@@ -289,11 +325,16 @@ async function renderXrayBody(xrayHost, bodyHost) {
   );
 
   const cats = Object.entries(data.category_exposure || {});
+  const catDeltas = data.drift?.category_deltas || {};
   if (cats.length) {
     const tilts = el("div", { class: "xray-tilts", style: "margin-top:14px" });
     for (const [cat, info] of cats) {
       const tilt = Number(info.tilt || 0);
       const pct = Math.max(0, Math.min(100, Number(info.portfolio_score || 50)));
+      const d = catDeltas[cat];
+      const deltaNode = d != null && Math.abs(d) >= 0.05
+        ? el("span", { class: `xray-drift-pill num ${d >= 0 ? "pos" : "neg"}` }, `${d >= 0 ? "+" : ""}${fmtNum(d, 1)}Δ`)
+        : null;
       tilts.append(
         el("div", { class: "xray-tilt-row" },
           el("span", { class: "xray-cat" }, cat.replace(/_/g, " ")),
@@ -303,10 +344,53 @@ async function renderXrayBody(xrayHost, bodyHost) {
           ),
           el("span", { class: `xray-val num ${tilt >= 0 ? "pos" : "neg"}` },
             `${fmtNum(info.portfolio_score, 1)} (${tilt >= 0 ? "+" : ""}${fmtNum(tilt, 1)})`),
+          deltaNode,
         ),
       );
     }
     bodyHost.append(tilts);
+  }
+
+  // Factor drift trend chart from saved xray_snapshots
+  if (data.model_id && typeof Chart !== "undefined") {
+    try {
+      const hist = await fetchJSON(`/api/portfolio/xray/history?model_id=${encodeURIComponent(data.model_id)}&limit=15`);
+      const items = (hist.items || []).slice().reverse();
+      if (items.length >= 2) {
+        const driftCanvas = el("canvas");
+        bodyHost.append(
+          el("div", { style: "margin-top:14px" },
+            el("div", { class: "muted", style: "font-size:12px;margin-bottom:6px" }, "Factor Score Drift Over Snapshots"),
+            el("div", { style: "position:relative;height:140px" }, driftCanvas),
+          )
+        );
+        const th = theme();
+        charts.push(new Chart(driftCanvas.getContext("2d"), {
+          type: "line",
+          data: {
+            labels: items.map((s) => (s.created_at || "").slice(0, 10)),
+            datasets: [{
+              label: "Portfolio Composite",
+              data: items.map((s) => s.portfolio_score),
+              borderColor: th.accent,
+              backgroundColor: th.accent + "22",
+              fill: true,
+              borderWidth: 2,
+              tension: 0.2,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { ticks: { color: th.faint }, grid: { color: th.grid } },
+              y: { min: 0, max: 100, ticks: { color: th.faint }, grid: { color: th.grid } },
+            },
+          },
+        }));
+      }
+    } catch (_) { /* history optional */ }
   }
 
   const thead = el("thead", {}, el("tr", {},

@@ -618,3 +618,325 @@ table.audit-table th, table.audit-table td { padding: 7px 6px; font-size: 12px; 
   font-size: 13px;
   line-height: 1.45;
 }
+
+/* ─── UI Modernization: Grouped Sidebar, Compact Rail & Sticky Topbar ─── */
+.sb-collapse-btn {
+  margin-left: auto; width: 24px; height: 24px; border-radius: 6px;
+  border: 1px solid rgba(255,255,255,.12); background: transparent;
+  color: var(--rail-text); cursor: pointer; font-size: 14px; line-height: 1;
+}
+.sb-collapse-btn:hover { background: rgba(255,255,255,.08); color: #fff; }
+.sb-group-label {
+  padding: 10px 11px 4px; font-size: 10.5px; font-weight: 700;
+  letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.35);
+}
+.sb-status-pill {
+  margin: 0 2px 8px; padding: 6px 10px; border-radius: 8px;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08);
+  font-size: 11.5px; color: var(--rail-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sb-status-pill.is-busy { border-color: var(--accent); color: #fff; }
+.app.sb-compact .sidebar { width: 68px; flex: 0 0 68px; padding: 16px 10px; overflow: hidden; }
+.app.sb-compact .sb-name,
+.app.sb-compact .sb-group-label,
+.app.sb-compact .sb-label,
+.app.sb-compact .tt-label,
+.app.sb-compact .sb-foot,
+.app.sb-compact .sb-status-pill { display: none; }
+.app.sb-compact .sb-link,
+.app.sb-compact .sb-toggle { justify-content: center; padding: 10px; }
+.sidebar { overflow-y: auto; }
+
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 10px 30px; background: var(--surface); border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 30;
+}
+.topbar-left { display: flex; align-items: center; gap: 10px; min-width: 150px; }
+.topbar-burger { display: none; }
+.topbar-title { font-weight: 600; font-size: 14px; color: var(--text-2); }
+.topbar-actions { display: flex; align-items: center; gap: 8px; }
+.cmd-trigger {
+  flex: 1; max-width: 440px; height: 36px; padding: 0 12px;
+  display: flex; align-items: center; gap: 9px;
+  background: var(--inset); border: 1px solid var(--border-strong); border-radius: 9px;
+  color: var(--text-3); font: inherit; font-size: 13px; cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.cmd-trigger:hover { border-color: var(--accent); color: var(--text-2); }
+.cmd-trigger svg { width: 15px; height: 15px; flex-shrink: 0; }
+.cmd-trigger span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-trigger kbd, .cmd-kbd {
+  font-family: var(--font); font-size: 11px; padding: 2px 6px; border-radius: 5px;
+  background: var(--surface); border: 1px solid var(--border-strong); color: var(--text-2);
+}
+
+/* ─── Toasts & Modals & ⌘K Command Palette ─────────────────────────── */
+.toast-stack {
+  position: fixed; right: 20px; bottom: 20px; z-index: 90;
+  display: flex; flex-direction: column; gap: 8px; max-width: 360px;
+}
+.toast {
+  display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+  border-radius: 10px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg);
+  font-size: 13px; transition: opacity .2s, transform .2s;
+}
+.toast-success { border-left: 4px solid var(--pos); }
+.toast-error { border-left: 4px solid var(--neg); }
+.toast-warn { border-left: 4px solid var(--warn); }
+.toast-info { border-left: 4px solid var(--accent); }
+.toast.is-leaving { opacity: 0; transform: translateY(6px); }
+.toast-close { background: none; border: 0; color: var(--text-3); cursor: pointer; margin-left: auto; }
+
+.ui-modal-backdrop {
+  position: fixed; inset: 0; z-index: 100; background: rgba(10,16,25,.55);
+  display: grid; place-items: center; padding: 18px; backdrop-filter: blur(2px);
+}
+.ui-modal-card {
+  width: 100%; max-width: 420px; padding: 22px; border-radius: var(--r-lg);
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg);
+}
+.ui-modal-title { margin: 0 0 8px; font-size: 16px; }
+.ui-modal-body { margin: 0 0 18px; color: var(--text-2); font-size: 13.5px; }
+.ui-modal-label { display: block; font-size: 12px; color: var(--text-3); margin-bottom: 6px; font-weight: 600; text-transform: uppercase; }
+.ui-modal-input {
+  width: 100%; height: 40px; padding: 0 12px; margin-bottom: 16px;
+  border-radius: 8px; border: 1px solid var(--border-strong); background: var(--inset); color: var(--text); font: inherit;
+}
+.ui-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.cmd-backdrop { align-items: start; padding-top: 10vh; }
+.cmd-card {
+  width: 100%; max-width: 580px; border-radius: var(--r-lg);
+  background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); overflow: hidden;
+}
+.cmd-input-wrap { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.cmd-input {
+  flex: 1; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 15px;
+}
+.cmd-list { max-height: 380px; overflow-y: auto; padding: 6px; }
+.cmd-item {
+  width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px;
+  border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
+}
+.cmd-item:hover, .cmd-item.is-selected { background: var(--accent-soft); }
+.cmd-kind {
+  font-size: 10.5px; font-weight: 700; text-transform: uppercase; padding: 2px 7px; border-radius: 99px;
+  background: var(--surface-2); color: var(--text-2); min-width: 64px; text-align: center;
+}
+.cmd-title { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-sub { font-size: 12px; white-space: nowrap; }
+.cmd-empty { padding: 22px; text-align: center; }
+
+/* ─── Research Home Hub ────────────────────────────────────────────── */
+.home-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.home-hero-cta { display: flex; gap: 8px; }
+.home-hero-form { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+.home-hero-input {
+  flex: 1; min-width: 240px; height: 44px; padding: 0 14px;
+  border-radius: 10px; border: 1px solid var(--border-strong); background: var(--inset);
+  color: var(--text); font: inherit; font-size: 14.5px;
+}
+.home-starter-chips { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.pill-btn {
+  padding: 4px 10px; border-radius: 99px; font: inherit; font-size: 12px; font-weight: 500;
+  border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text-2); cursor: pointer;
+}
+.pill-btn:hover { border-color: var(--accent); color: var(--text); }
+.pill-btn.is-active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.home-kpis { margin-top: 16px; }
+.home-kpis .tile.clickable { cursor: pointer; transition: border-color .15s, transform .15s; }
+.home-kpis .tile.clickable:hover { border-color: var(--accent); transform: translateY(-1px); }
+.home-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; margin-top: 16px; }
+.home-sub-name { font-size: 11.5px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-recent-list { display: flex; flex-direction: column; gap: 8px; }
+.home-recent-item {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--inset);
+  color: var(--text); font: inherit; cursor: pointer; text-align: left;
+}
+.home-recent-item:hover { border-color: var(--accent); }
+.home-recent-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.home-recent-right { display: flex; align-items: center; gap: 8px; }
+
+/* ─── Score Meters, Forensic Dots & Convergence Matrix ─────────────── */
+.score-meter-btn { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+.score-meter { display: inline-flex; align-items: center; gap: 8px; }
+.score-meter-track { width: 52px; height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.score-meter-fill { height: 100%; border-radius: 99px; }
+.score-meter-fill.is-strong, .score-pill.is-strong { background: var(--pos-bg); color: var(--pos); }
+.score-meter-fill.is-strong { background: var(--pos); }
+.score-meter-fill.is-good { background: #0d9488; }
+.score-pill.is-good { background: rgba(13,148,136,.15); color: #0d9488; }
+.score-meter-fill.is-mid { background: var(--warn); }
+.score-pill.is-mid { background: var(--warn-bg); color: var(--warn); }
+.score-meter-fill.is-weak { background: var(--neg); }
+.score-pill.is-weak { background: var(--neg-bg); color: var(--neg); }
+
+.forensic-dots { display: inline-flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.fdot {
+  display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.fdot.is-pos { background: var(--pos-bg); color: var(--pos); }
+.fdot.is-warn { background: var(--warn-bg); color: var(--warn); }
+.fdot.is-neg { background: var(--neg-bg); color: var(--neg); }
+
+.conv-dots, .conv-matrix { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.conv-family { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-3); }
+.conv-family.is-on { color: var(--text); font-weight: 600; }
+.conv-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--border-strong); display: inline-block; }
+.conv-dot.is-on { background: var(--pos); box-shadow: 0 0 0 2px var(--pos-bg); }
+
+/* ─── Screener Controls, Universe Map, Sticky Columns & Sandbox ────── */
+.seg-toggle {
+  display: inline-flex; padding: 2px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);
+}
+.seg-btn {
+  padding: 5px 11px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+.seg-btn.is-active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+
+.screener-table-card.is-compact .screener-table td { padding: 4px 10px; font-size: 12.5px; height: 30px; }
+.screener-table td.sticky-col-1 { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+
+.screener-map-panel { flex: 1 1 auto; min-width: 0; }
+.map-controls { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 12px; }
+.map-controls .field { min-width: 150px; }
+.map-breadcrumb { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.map-canvas-wrap { position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
+.map-tooltip {
+  position: absolute; pointer-events: none; z-index: 10; min-width: 200px; max-width: 240px;
+  padding: 10px 12px; border-radius: 9px; background: var(--rail); color: #fff;
+  box-shadow: var(--shadow-lg); font-size: 12px;
+}
+.map-tt-head { display: flex; justify-content: space-between; margin-bottom: 2px; }
+.map-tt-name { color: var(--rail-text); font-size: 11.5px; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-tt-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; }
+.formula-quick-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+
+/* ─── Quant+AI Cockpit, Filing Diff, Super Investors & Portfolio X-Ray ─ */
+.quant-cockpit-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px;
+}
+.quant-cockpit-left { display: flex; align-items: center; gap: 14px; }
+.quant-cockpit-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.score-ring-svg { width: 58px; height: 58px; flex-shrink: 0; color: var(--text); }
+.quick-pills { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.fdiff-mark { background: var(--warn-bg); color: var(--text); padding: 0 3px; border-radius: 3px; font-weight: 600; }
+.mgr-qoq-pills { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 10px; }
+.tlh-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tlh-thresh-in {
+  width: 78px; height: 32px; padding: 0 8px; border-radius: 7px;
+  border: 1px solid var(--border-strong); background: var(--inset); color: var(--text); font: inherit;
+}
+.xray-drift-pill { font-size: 11.5px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: var(--surface-2); }
+
+/* ─── Stock Meadow-Grade 10-Tab Equity Dossier & SVG Sankey ────────── */
+.dos-tabbar { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; gap: 4px; }
+.dos-tabbar .tab { white-space: nowrap; }
+.dos-card { margin-bottom: 14px; }
+.dos-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.dos-sec-title-wrap { display: flex; align-items: center; gap: 11px; }
+.dos-sec-icon {
+  width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+  font-size: 16px; flex-shrink: 0;
+}
+.dos-sec-icon.tone-slate { background: var(--neutral-bg); }
+.dos-sec-icon.tone-blue { background: var(--accent-soft); }
+.dos-sec-icon.tone-green { background: var(--pos-bg); }
+.dos-sec-icon.tone-amber { background: var(--warn-bg); }
+.dos-sec-icon.tone-magenta { background: rgba(219, 39, 119, 0.14); }
+.dos-sec-icon.tone-purple { background: rgba(147, 51, 234, 0.14); }
+.dos-sec-icon.tone-teal { background: rgba(13, 148, 136, 0.14); }
+.dos-sec-icon.tone-indigo { background: rgba(79, 70, 229, 0.14); }
+
+.dos-tint-green { border-color: rgba(21, 128, 61, 0.28); }
+.dos-tint-amber { border-color: rgba(180, 83, 9, 0.28); }
+
+.dos-about-grid { display: grid; grid-template-columns: 1.8fr 1fr; gap: 20px; align-items: start; }
+.dos-about-meta { padding: 12px 14px; border-radius: 10px; background: var(--inset); border: 1px solid var(--border); }
+.dos-meta-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 13px; border-bottom: 1px solid var(--border); }
+.dos-meta-row:last-of-type { border-bottom: 0; }
+
+.dos-price-hero { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.dos-price-big { font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
+.dos-price-controls { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.dos-price-chart-box { position: relative; height: 240px; }
+.dos-vol-chart-box { position: relative; height: 74px; margin-top: 4px; }
+
+.dos-52w-box { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--inset); border: 1px solid var(--border); }
+.dos-52w-labels { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+.dos-52w-track { position: relative; height: 8px; border-radius: 99px; background: var(--surface-2); }
+.dos-52w-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--neg), var(--warn), var(--pos)); opacity: .65; }
+.dos-52w-dot {
+  position: absolute; top: 50%; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--text); border: 2.5px solid var(--surface); transform: translate(-50%, -50%);
+  box-shadow: var(--shadow-sm);
+}
+
+.dos-scoring-grid { display: grid; grid-template-columns: 1fr 1.6fr; gap: 18px; align-items: center; }
+.dos-ring-box { display: flex; align-items: center; gap: 16px; }
+.dossier-ring-svg { width: 88px; height: 88px; flex-shrink: 0; color: var(--text); }
+.dos-rank-big { font-size: 20px; font-weight: 700; }
+.dos-mini-models, .dos-9models-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.dos-mini-model-tile, .dos-9model-card {
+  padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--inset);
+  text-align: left; color: var(--text); font: inherit; cursor: pointer;
+}
+.dos-mini-model-tile:hover { border-color: var(--accent); }
+.dos-mm-name { display: block; font-size: 12px; color: var(--text-2); font-weight: 600; }
+.dos-mm-val { display: block; font-size: 14px; font-weight: 700; margin-top: 2px; }
+
+.dos-peer-target { background: var(--pos-bg) !important; }
+.dos-minibar-cell { display: flex; align-items: center; gap: 8px; }
+.dos-minibar-track { width: 58px; height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.dos-minibar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+
+.dos-group-sub {
+  margin: 12px 0 6px; font-size: 11.5px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .06em; color: var(--text-3); border-bottom: 1px solid var(--border); padding-bottom: 4px;
+}
+.dos-accordions { display: flex; flex-direction: column; gap: 8px; }
+.dos-acc-item { padding: 8px 10px; border-radius: 8px; background: var(--inset); border: 1px solid var(--border); }
+.dos-acc-head { display: flex; justify-content: space-between; align-items: center; }
+
+.dos-news-search { height: 36px !important; width: 250px; max-width: 100%; font-size: 13.5px !important; }
+.dos-news-sources { margin-bottom: 12px; }
+.dos-news-list { display: flex; flex-direction: column; gap: 10px; }
+.dos-news-item, .dos-news-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 12px 15px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--inset); color: var(--text); text-decoration: none;
+  overflow-wrap: anywhere; transition: border-color .15s, background .15s;
+}
+.dos-news-card { padding: 14px 16px; }
+.dos-news-item:hover, .dos-news-card:hover { border-color: var(--accent); background: var(--surface); }
+.dos-news-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; flex-wrap: wrap; }
+.dos-news-meta-left { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dos-news-source {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 99px;
+  background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; font-size: 11.5px;
+}
+.dos-news-ext { color: var(--text-3); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.dos-news-card:hover .dos-news-ext { color: var(--accent); }
+.dos-news-title { font-weight: 600; font-size: 14px; line-height: 1.4; color: var(--text); }
+.dos-news-summary {
+  margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+.dos-sankey-box { width: 100%; overflow-x: auto; margin-top: 8px; }
+.dossier-sankey-svg { width: 100%; min-width: 680px; height: auto; display: block; }
+
+@media (max-width: 860px) {
+  .dos-about-grid, .dos-scoring-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  .topbar { padding: 10px 14px; }
+  .topbar-burger { display: inline-flex; }
+  .topbar-title { display: none; }
+  .home-grid { grid-template-columns: 1fr; }
+}
