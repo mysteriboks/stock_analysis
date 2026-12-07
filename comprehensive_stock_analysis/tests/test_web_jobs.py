@@ -488,3 +488,124 @@ class TestRecentRunGuard:
         self._seed_completed(tmp_path, hours_ago=0.1)
         job = manager.submit("AAPL", "standard", "auto", True, origin="scheduled")
         _poll(job.id)
+
+    def test_retrying_failed_or_degraded_run_auto_enables_resume(self, tmp_path):
+        import json as _json
+
+        import src.stock_analysis.main as main_mod
+
+        seen = []
+
+        class _CapturingApp(_FakeApp):
+            def __init__(self, *a, **k):
+                seen.append(k)
+
+        d = tmp_path / "CRM"
+        d.mkdir(parents=True, exist_ok=True)
+        status_file = d / "CRM_run_status.json"
+
+        original = main_mod.StockAnalysisApp
+        main_mod.StockAnalysisApp = _CapturingApp
+        try:
+            # Failed prior run + use_cache=True -> auto-resume
+            status_file.write_text(_json.dumps({"status": "failed"}), encoding="utf-8")
+            r = client.post("/api/analyze", json={"symbol": "CRM", "use_cache": True})
+            assert r.status_code == 202
+            _poll(r.json()["job_id"])
+            assert seen[-1]["resume"] is True
+
+            # Degraded completed run + use_cache=True -> auto-resume
+            status_file.write_text(
+                _json.dumps(
+                    {"status": "completed", "degradations": ["ownership: err"]}
+                ),
+                encoding="utf-8",
+            )
+            r = client.post("/api/analyze", json={"symbol": "CRM", "use_cache": True})
+            assert r.status_code == 202
+            _poll(r.json()["job_id"])
+            assert seen[-1]["resume"] is True
+
+            # Explicit Refresh (use_cache=False) does not force resume
+            status_file.write_text(_json.dumps({"status": "failed"}), encoding="utf-8")
+            r = client.post("/api/analyze", json={"symbol": "CRM", "use_cache": False})
+            assert r.status_code == 202
+            _poll(r.json()["job_id"])
+            assert seen[-1]["resume"] is False
+        finally:
+            main_mod.StockAnalysisApp = original
+
+
+class TestTimersAndEstimates:
+    """Per-phase elapsed timers and indicative overall duration estimates."""
+
+    def test_stage_tracker_records_phase_timings_and_freezes_on_finish(
+        self, monkeypatch
+    ):
+        from src.stock_analysis.web import progress
+
+        clock = [10.0]
+        monkeypatch.setattr(progress.time, "monotonic", lambda: clock[0])
+
+        tracker = progress.StageTracker()
+        clock[0] = 12.0
+        tracker.set_stage("Collecting market & fundamental data", 0.08)
+        clock[0] = 22.0
+        tracker.set_stage("Running specialist analysis", 0.20)
+        clock[0] = 42.0
+        tracker.set_stage("Synthesizing recommendation", 0.80)
+        clock[0] = 47.0
+
+        total, phases = tracker.timings()
+        assert total == 37.0
+        assert phases == {"data": 10.0, "specialists": 20.0, "synthesis": 5.0}
+
+        clock[0] = 50.0
+        tracker.finish()
+        clock[0] = 999.0  # post-finish calls must stay frozen
+        total_done, phases_done = tracker.timings()
+        assert total_done == 40.0
+        assert phases_done == {"data": 10.0, "specialists": 20.0, "synthesis": 8.0}
+
+    def test_job_status_includes_elapsed_estimated_and_phase_timings(self):
+        job_id = client.post("/api/analyze", json={"symbol": "NVDA"}).json()["job_id"]
+        data = _poll(job_id)
+        assert data["state"] == "completed"
+        assert isinstance(data["elapsed_seconds"], (int, float))
+        assert data["elapsed_seconds"] >= 0.0
+        assert isinstance(data["estimated_seconds"], int)
+        assert data["estimated_seconds"] > 0
+        assert isinstance(data["phase_timings"], dict)
+
+    def test_analyze_estimates_uses_defaults_then_sqlite_history(self):
+        from src.stock_analysis.web import db
+
+        res1 = client.get("/api/analyze/estimates")
+        assert res1.status_code == 200
+        body1 = res1.json()
+        assert set(body1["estimates"].keys()) == {"quick", "standard", "deep"}
+        assert body1["sources"]["standard"] == "default"
+
+        db.upsert_job(
+            {
+                "id": "hist-std-1",
+                "symbol": "AAPL",
+                "depth": "standard",
+                "asset_type": "stock",
+                "use_cache": 1,
+                "origin": "manual",
+                "state": "completed",
+                "stage": "Completed",
+                "progress": 1.0,
+                "llm_calls": 10,
+                "total_tokens": 1000,
+                "created_at": "2026-12-06T10:00:00+00:00",
+                "started_at": "2026-12-06T10:00:00+00:00",
+                "finished_at": "2026-12-06T10:01:30+00:00",
+            }
+        )
+        res2 = client.get("/api/analyze/estimates")
+        assert res2.status_code == 200
+        body2 = res2.json()
+        assert body2["estimates"]["standard"] == 90
+        assert body2["sources"]["standard"] == "history"

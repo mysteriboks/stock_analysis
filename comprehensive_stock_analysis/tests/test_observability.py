@@ -84,6 +84,7 @@ def test_preflight_ollama_needs_no_key(monkeypatch):
 def test_openrouter_model_ids_get_the_openrouter_prefix(monkeypatch):
     from src.stock_analysis.agents import base_agent
 
+    monkeypatch.setattr(settings_mod.settings, "openrouter_api_key", "sk-or-test")
     monkeypatch.setattr(base_agent, "LLM", lambda **kwargs: kwargs)
     monkeypatch.setattr(base_agent, "_with_llm_param_fallbacks", lambda llm: llm)
     monkeypatch.setattr(base_agent, "_with_budget", lambda llm: llm)

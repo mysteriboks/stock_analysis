@@ -99,9 +99,11 @@ class StockAnalysisApp:
         asset_type: str = "auto",
         use_data_cache: bool = True,
         resume: bool = False,
+        category_models: Optional[Dict[str, Dict[str, str]]] = None,
     ):
         self.llm_provider = llm_provider
         self.model = model
+        self.category_models = category_models
         self.depth = depth
         self.asset_type = asset_type
         self.crew = StockAnalysisFlow(
@@ -110,6 +112,7 @@ class StockAnalysisApp:
             asset_type=asset_type,
             use_data_cache=use_data_cache,
             resume=resume,
+            category_models=category_models,
         )
 
     def analyze_stock(self, symbol: str, **kwargs: Any) -> Dict[str, Any]:
@@ -231,7 +234,7 @@ Examples:
   python -m stock_analysis.main AAPL --depth deep
 
   # Override provider/model at runtime
-  python -m stock_analysis.main AAPL --llm-provider anthropic --model claude-sonnet-4-6
+  python -m stock_analysis.main AAPL --llm-provider anthropic --model claude-sonnet-5-5
 
   # Analyse multiple stocks
   python -m stock_analysis.main AAPL MSFT GOOGL
@@ -242,7 +245,8 @@ Examples:
         "--llm-provider",
         default=None,
         help=(
-            "LLM provider override (e.g. openai, anthropic, ollama, groq, mistral). "
+            "LLM provider override (e.g. openai, anthropic, gemini, "
+            "openrouter, ollama). "
             "Defaults to llm_config.yaml / LLM_PROVIDER env var."
         ),
     )
@@ -250,7 +254,7 @@ Examples:
         "--model",
         default=None,
         help=(
-            "Model name override (e.g. gpt-4o, claude-sonnet-4-6, llama3). "
+            "Model name override (e.g. gpt-6.2-sol, claude-sonnet-5-5, gemini-4-neon). "
             "Defaults to llm_config.yaml / LLM_MODEL env var."
         ),
     )

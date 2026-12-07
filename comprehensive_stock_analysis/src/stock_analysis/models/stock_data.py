@@ -231,3 +231,12 @@ class InvestmentRecommendation(BaseModel):
         if not 0 <= v <= 1:
             raise ValueError("Confidence must be between 0 and 1")
         return v
+
+
+class ReportReviewResult(BaseModel):
+    """Structured output from the pre-finalization report self-review agent."""
+
+    passed: bool = True
+    issues_found: List[str] = Field(default_factory=list)
+    fixes_applied: List[str] = Field(default_factory=list)
+    revised_report: Optional[str] = None

@@ -21,13 +21,14 @@ from ..agents import (
     InvestmentAdvisorAgent,
     MarketAnalystAgent,
     ReportGeneratorAgent,
+    ReportReviewerAgent,
     RiskAnalystAgent,
     SentimentAnalystAgent,
     TechnicalAnalystAgent,
 )
 from ..config.loader import config_loader
 from ..config.settings import settings
-from ..models.stock_data import InvestmentRecommendation
+from ..models.stock_data import InvestmentRecommendation, ReportReviewResult
 from ..symbols import normalize_symbol
 from .event_listener import (  # noqa: F401 — registers event handlers on import
     event_listener,
@@ -131,6 +132,7 @@ _AGENT_CLASS_NAMES: Dict[type, str] = {
     EconomicAnalystAgent: "economic_analyst",
     InvestmentAdvisorAgent: "investment_advisor",
     ReportGeneratorAgent: "report_generator",
+    ReportReviewerAgent: "report_reviewer",
 }
 
 
@@ -260,21 +262,26 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         asset_type: str = "auto",
         use_data_cache: bool = True,
         resume: bool = False,
+        category_models: Optional[Dict[str, Dict[str, str]]] = None,
         **kwargs: Any,
     ):
         super().__init__(**kwargs)
         self._llm_provider = llm_provider  # None = read from config
         self._model = model
+        self._category_models = category_models
         self._raw_asset_type = asset_type
         self._use_data_cache = use_data_cache  # False = force a fresh data pull
-        # True = reuse specialist stage outputs already on disk (see
-        # _skip_completed_stages); synthesis and the report always re-run.
+        # True = reuse already-gathered data, completed specialist stages, and
+        # valid recommendation/report outputs when nothing upstream re-ran.
         self._resume = resume
+        self._ran_stages: set[str] = set()
 
     # ── helpers ───────────────────────────────────────────────────────────────
 
     def _make_agent(self, cls: type) -> Any:
-        return cls(self._llm_provider, self._model).get_agent()
+        inst = cls(self._llm_provider, self._model)
+        inst.apply_category_overrides(self._category_models)
+        return inst.get_agent()
 
     def _inputs(self) -> dict:
         base = {"symbol": self.state.symbol, "asset_type": self.state.asset_type}
@@ -565,30 +572,23 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         return config_loader.load_flow_tasks_config()
 
     def _with_data(self, description: str) -> str:
-        """Append collected-data context and rigor rules to a task description."""
+        """Keep static rules first (for prompt caching) and collected data last."""
         shared = self._prompts["shared"]
         return (
             description.strip()
             + "\n\n"
-            + shared["with_data_suffix"].strip()
-            + "\n\n"
             + shared["rigor_footer"].strip()
+            + "\n\n"
+            + shared["with_data_suffix"].strip()
         )
 
     def _with_prose_rules(self, description: str) -> str:
-        """Append the client-prose rules to a synthesis stage description.
-
-        The recommendation and report stages take neither the collected-data
-        wrapper nor the full rigor footer — they synthesize the stage outputs.
-        That left them as the only client-facing stages with no ban on narrating
-        the pipeline, which is where 'I cannot cite', 'the data package provided
-        in the prompt' and 'this is the first recorded recommendation' entered
-        shipped reports.
-        """
+        """Keep static client-prose rules first (cacheable prefix), data last."""
         return (
-            description.strip()
+            self._prompts["shared"]["client_prose_rules"].strip()
             + "\n\n"
-            + self._prompts["shared"]["client_prose_rules"].strip()
+            + description.strip()
+            + "\n\n<market_snapshot>\n{snapshot_data}\n</market_snapshot>"
         )
 
     def _expected_for(self, key: str) -> str:
@@ -671,6 +671,37 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
     @start()
     def collect_data(self) -> None:
         """Collect raw stock data from all free sources."""
+        # Ensure data is initialized as a dict, then fetch structured data FIRST
+        # so self.state.snapshot is populated before checking _resume_cutoff().
+        self.state.data = dict(self.state.data or {})
+        # Deterministic structured fetch — bypasses LLM summarisation so real
+        # numbers (indicators, analyst consensus, statements, ownership,
+        # sentiment) always reach the specialist analysts verbatim.
+        try:
+            self._fetch_structured()
+        except Exception as _exc:
+            _logger.warning("Structured data fetch failed: %s", _exc)
+
+        if self._resume or (self._use_data_cache and settings.data_cache_ttl > 0):
+            reused = self._load_resumable_file(f"{self.state.symbol}_data.json")
+            if reused is not None:
+                data = dict(self.state.data or {})
+                data["raw"] = reused
+                self.state.data = data
+                if self._resume:
+                    self.state.resumed_stages.append("collect_data")
+                    _logger.info(
+                        "[resume] reusing existing data collection for %s",
+                        self.state.symbol,
+                    )
+                else:
+                    _logger.info(
+                        "[collect_data] reusing cached data collection for %s",
+                        self.state.symbol,
+                    )
+                print("  ↻ Data collection (reused)", flush=True)
+                return
+
         agent = self._make_agent(DataCollectorAgent)
         t = Task(
             name="Data Collection",
@@ -680,18 +711,13 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         )
         result = _run_crew([agent], [t], self._inputs(), category="extraction")
         raw = _result_str(result)
-        self.state.data = {"raw": raw}
+        data = dict(self.state.data or {})
+        data["raw"] = raw
+        self.state.data = data
+        self._ran_stages.add("collect_data")
         _write_report_file(
             self.state.symbol, f"{self.state.symbol}_data.json", _strip_md_fences(raw)
         )
-
-        # Deterministic structured fetch — bypasses LLM summarisation so real
-        # numbers (indicators, analyst consensus, statements, ownership,
-        # sentiment) always reach the specialist analysts verbatim.
-        try:
-            self._fetch_structured()
-        except Exception as _exc:
-            _logger.warning("Structured data fetch failed: %s", _exc)
 
     def _fetch_structured(self) -> None:
         """Reuse a recent structured fetch for this symbol, else fetch fresh.
@@ -728,9 +754,11 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         """Restore state from a (fresh or cached) bundle and write chart data."""
         sym = self.state.symbol
         structured = bundle.get("structured") or {}
-        self.state.data["structured"] = structured
+        data = dict(self.state.data or {})
+        data["structured"] = structured
         if bundle.get("technical_summary") is not None:
-            self.state.data["technical_summary"] = bundle["technical_summary"]
+            data["technical_summary"] = bundle["technical_summary"]
+        self.state.data = data
         _logger.info(
             "[collect_data] structured blocks for %s: %s", sym, list(structured.keys())
         )
@@ -1169,20 +1197,23 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             )
             debt_m = latest_bs.get("total_debt_m")
             cash_m = latest_bs.get("cash_and_sti_m")
+            base_wacc = ys.effective_wacc_pct(
+                ys.wacc_pct(
+                    beta=ks.get("beta"),
+                    market_cap_m=(mcap / 1e6) if mcap else None,
+                    total_debt_m=debt_m,
+                )
+            )
             scen = ys.fcf_dcf_scenarios(
                 fcf_m=latest_cf.get("free_cash_flow_m"),
                 shares_m=shares_m,
                 net_debt_m=(debt_m or 0.0) - (cash_m or 0.0),
-                base_wacc_pct=ys.wacc_pct(
-                    beta=ks.get("beta"),
-                    market_cap_m=(mcap / 1e6) if mcap else None,
-                    total_debt_m=debt_m,
-                ),
+                base_wacc_pct=base_wacc,
                 growth_pct=growth,
             )
             if scen:
                 chart["valuation_scenarios"] = scen
-                # Sensitivity grid over the same two-stage model — the centre
+                # Sensitivity grid over the same two-stage model — the base
                 # cell equals the Base case by construction, so the two
                 # exhibits can never disagree. Computed here (inside the cached
                 # bundle) rather than at render time so cache hits carry it.
@@ -1190,11 +1221,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
                     fcf_m=latest_cf.get("free_cash_flow_m"),
                     shares_m=shares_m,
                     net_debt_m=(debt_m or 0.0) - (cash_m or 0.0),
-                    base_wacc_pct=ys.wacc_pct(
-                        beta=ks.get("beta"),
-                        market_cap_m=(mcap / 1e6) if mcap else None,
-                        total_debt_m=debt_m,
-                    ),
+                    base_wacc_pct=base_wacc,
                     growth_pct=growth,
                 )
                 if sens:
@@ -1229,11 +1256,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
                         shares_m,
                         mult,
                         (debt_m or 0) - (cash_m or 0),
-                        discount_pct=ys.wacc_pct(
-                            beta=ks.get("beta"),
-                            market_cap_m=(mcap / 1e6) if mcap else None,
-                            total_debt_m=debt_m,
-                        ),
+                        discount_pct=base_wacc,
                     )
                     if valued:
                         chart["forecast_valuation"] = valued
@@ -1737,6 +1760,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
                     assert k == key, f"Stage key mismatch: got {k!r}, expected {key!r}"
                     setattr(self.state, key, {"result": text})
                     _write_report_file(sym, self._stage_filename(key), text)
+                    self._ran_stages.add(key)
                     print(f"  ✓ {key.replace('_', ' ').title()} analysis", flush=True)
                 except Exception as exc:
                     _logger.error("Stage '%s' failed: %s", key, exc)
@@ -1789,6 +1813,32 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         except ValueError:
             return None
         return stamped - max(0, int(getattr(settings, "data_cache_ttl", 0) or 0))
+
+    def _load_resumable_file(
+        self, filename: str, min_chars: int = _MIN_RESUMABLE_CHARS
+    ) -> Optional[str]:
+        """Load a reusable prior artifact if present, non-trivial, and fresh."""
+        path = Path(settings.report_output_dir) / self.state.symbol.upper() / filename
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        if len(text) < min_chars:
+            return None
+        cutoff = self._resume_cutoff()
+        if cutoff is not None:
+            try:
+                if path.stat().st_mtime < cutoff:
+                    _logger.info(
+                        "[resume] discarding stale %s for %s "
+                        "(predates this run's data snapshot)",
+                        filename,
+                        self.state.symbol,
+                    )
+                    return None
+            except OSError:
+                return None
+        return text
 
     def _skip_completed_stages(
         self, stages: List[Tuple[type, str, str]]
@@ -1903,6 +1953,25 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
     @listen(or_(quick_analysis, standard_analysis, deep_analysis))
     def synthesize_recommendation(self) -> None:
         """Generate investment recommendation from all completed analyses."""
+        if self._resume and not self._ran_stages:
+            reused = self._load_resumable_file(
+                f"{self.state.symbol}_investment_recommendation.json", min_chars=20
+            )
+            if reused is not None:
+                try:
+                    parsed = json.loads(reused)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict) and parsed.get("recommendation"):
+                    self.state.recommendation = {"result": reused}
+                    self.state.resumed_stages.append("recommendation")
+                    _logger.info(
+                        "[resume] reusing existing recommendation for %s",
+                        self.state.symbol,
+                    )
+                    print("  ↻ Investment recommendation (reused)", flush=True)
+                    return
+
         context_summary = "\n".join(
             f"{k}: {v.get('result', '')[:1500]}"
             for k, v in {
@@ -1951,6 +2020,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             return
 
         self.state.recommendation = {"result": rec_text}
+        self._ran_stages.add("recommendation")
         # _result_str returns clean JSON when output_pydantic parsed successfully
         _write_report_file(
             self.state.symbol,
@@ -1959,6 +2029,86 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         )
 
     # ── stage 5: generate report ───────────────────────────────────────────────
+
+    def _review_and_fix_report(self, narrative: str) -> str:
+        """Audit the draft report with a dedicated reviewer agent and apply fixes."""
+        from .. import llm_budget
+
+        if not narrative or narrative.count("## ") < 3 or llm_budget.aborted():
+            return narrative
+
+        sym = self.state.symbol
+        rev_cfg = self._prompts.get("report_review")
+        if not isinstance(rev_cfg, dict):
+            return narrative
+
+        try:
+            agent = self._make_agent(ReportReviewerAgent)
+            t = Task(
+                name="Report Self-Review",
+                description=rev_cfg["description"],
+                expected_output=rev_cfg["expected_output"],
+                agent=agent,
+                output_pydantic=ReportReviewResult,
+            )
+            inputs = dict(self._inputs(), draft_report=narrative)
+            result = _run_crew(
+                [agent],
+                [t],
+                inputs,
+                log_suffix="report_review",
+                category="synthesis",
+            )
+            pyd = getattr(result, "pydantic", None)
+            if isinstance(pyd, ReportReviewResult):
+                review = pyd
+            else:
+                raw_json = _strip_md_fences(_result_str(result))
+                review = ReportReviewResult.model_validate_json(raw_json)
+
+            revised_applied = False
+            final_narrative = narrative
+            revised = (
+                _strip_md_fences(review.revised_report) if review.revised_report else ""
+            )
+            if (
+                not review.passed
+                and revised
+                and revised.count("## ") >= 3
+                and len(revised)
+                >= max(self._MIN_RESUMABLE_CHARS, int(len(narrative) * 0.5))
+            ):
+                final_narrative = revised
+                revised_applied = True
+
+            _write_report_file(
+                sym,
+                f"{sym}_self_review.json",
+                json.dumps(
+                    {
+                        "passed": bool(review.passed),
+                        "issues_found": list(review.issues_found),
+                        "fixes_applied": list(review.fixes_applied),
+                        "revised_applied": revised_applied,
+                    },
+                    indent=2,
+                ),
+            )
+            _logger.info(
+                "[self-review] %s passed=%s issues=%d revised_applied=%s",
+                sym,
+                review.passed,
+                len(review.issues_found),
+                revised_applied,
+            )
+            return final_narrative
+        except Exception as exc:
+            _logger.warning(
+                "Report self-review failed for %s: %s; keeping original draft",
+                sym,
+                exc,
+            )
+            return narrative
 
     @listen(synthesize_recommendation)
     def generate_report(self) -> None:
@@ -1970,6 +2120,16 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         no tool calls, no loop risk.
         """
         sym = self.state.symbol
+        if self._resume and not self._ran_stages:
+            reused = self._load_resumable_file(f"{sym}_comprehensive_report.md")
+            if reused is not None and reused.count("## ") >= 3:
+                self.state.report = reused
+                self.state.resumed_stages.append("report")
+                _logger.info("[resume] reusing existing report narrative for %s", sym)
+                print("  ↻ Report narrative (reused)", flush=True)
+                self._render_html()
+                return
+
         agent = self._make_agent(ReportGeneratorAgent)
         all_analyses = {
             "technical": self.state.technical,
@@ -1983,11 +2143,27 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             "economic": self.state.economic,
             "recommendation": self.state.recommendation,
         }
+        excerpt_cap = 5000 if self.state.analysis_depth == "deep" else 3000
         summary = "\n".join(
-            f"### {k}\n{v.get('result', 'N/A')[:3000]}"
+            f"### {k}\n{v.get('result', 'N/A')[:excerpt_cap]}"
             for k, v in all_analyses.items()
             if v
         )
+        if self.state.analysis_depth == "deep":
+            depth_guidance = (
+                "Deep-analysis depth: write a comprehensive institutional report "
+                "(target 2,500–3,500 words) synthesizing all specialist evidence. "
+                "In addition to sections 1–7, include dedicated sections for "
+                "'## Industry & Competitive Landscape', "
+                "'## Macroeconomic & Market Context', and replace "
+                "'## Market Timing Note' with '## Technical & Trading Context' "
+                "whenever present in the source material."
+            )
+        else:
+            depth_guidance = (
+                "Standard research-note depth: keep the document focused and "
+                "concise across the numbered sections above."
+            )
 
         rep = self._prompts["report"]
         t = Task(
@@ -2001,7 +2177,9 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             guardrail_max_retries=1,
             markdown=True,
         )
-        report_inputs = dict(self._inputs(), analyses_summary=summary)
+        report_inputs = dict(
+            self._inputs(), analyses_summary=summary, depth_guidance=depth_guidance
+        )
         try:
             result = _run_crew([agent], [t], report_inputs, category="synthesis")
             narrative = _strip_md_fences(_result_str(result))
@@ -2018,6 +2196,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             narrative = ""
 
         if narrative.count("## ") >= 3:
+            narrative = self._review_and_fix_report(narrative)
             self.state.report = narrative
             _write_report_file(sym, f"{sym}_comprehensive_report.md", narrative)
         else:
@@ -2102,6 +2281,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             self.state.errors = []
             self.state.degradations = []
             self.state.resumed_stages = []
+            self._ran_stages = set()
             from .. import run_diagnostics as _diag
 
             _diag.reset()

@@ -302,3 +302,148 @@ class TestTypstCommentSyntax:
                 f"line starts with a Python-style comment, which Typst parses "
                 f"as code: {stripped!r}"
             )
+
+
+class TestValuationConsistency:
+    """Target callout and Appendix method must match the DCF & cross-check."""
+
+    def test_base_dcf_target_with_divergent_crosscheck_says_valuation_crosscheck(
+        self, model
+    ):
+        model.rec["target_price"] = 138.0  # equals Base DCF
+        model.chart["forecast"] = {
+            "years": [
+                {
+                    "year": 2026,
+                    "revenue_m": 100000.0,
+                    "revenue_growth_pct": 10.0,
+                    "operating_margin_pct": 30.0,
+                    "operating_income_m": 30000.0,
+                    "capex_pct_of_revenue": 15.0,
+                    "free_cash_flow_m": 15000.0,
+                },
+            ],
+        }
+        model.chart["forecast_valuation"] = {
+            "value_per_share": 210.0,
+            "method": "2028 operating income of $100.0bn at 20.0x EV/EBIT",
+        }
+        assert model.target_bridge_required is True
+        assert model.target_matches_base_dcf is True
+        src = P.build_typst_source(model, {"football": "football.svg"})
+        assert "*Valuation cross-check.*" in src
+        assert "Exit-multiple cross-check (unblended)" in src
+        assert "published target does not follow" not in src
+
+    def test_outside_range_target_still_says_target_reconciliation(self, model):
+        model.rec["target_price"] = 180.0  # above Bull (140.0)
+        assert model.target_bridge_required is True
+        assert model.target_matches_base_dcf is False
+        src = P.build_typst_source(model, {})
+        assert "*Target reconciliation.*" in src
+        assert "published target does not follow" in src
+
+    def test_appendix_method_uses_base_wacc_not_bear(self, model):
+        for s, d in zip(model.chart["valuation_scenarios"], (9.0, 8.5, 8.0)):
+            s["method"] = f"unlevered FCF, 5y growth + 5y fade to 2.5%, WACC {d:.2f}%"
+        src = P.build_typst_source(model, {})
+        assert "base WACC 8.50%" in src
+        assert "WACC 9.00%" not in src
+
+    def test_new_quantitative_exhibits_render_and_compile(self, model, tmp_path):
+        import typst
+
+        model.narrative = (
+            "## Financial Performance\n\nSolid margin expansion.\n\n"
+            "## Ownership & Capital Allocation\n\nSteady buybacks.\n\n"
+            "## Sentiment & Positioning\n\nBalanced tape.\n\n"
+            "## Valuation & Recommendation\n\nBase case holds.\n"
+        )
+        model.chart["financials"] = {
+            "annual_income": {
+                "2025-12-31": {
+                    "revenue_m": 120000.0,
+                    "gross_profit_m": 60000.0,
+                    "operating_income_m": 30000.0,
+                    "revenue_yoy_pct": 12.0,
+                }
+            },
+            "cash_flow": {
+                "2025-12-31": {
+                    "operating_cf_m": 35000.0,
+                    "capex_m": -10000.0,
+                    "free_cash_flow_m": 25000.0,
+                    "buybacks_m": -12000.0,
+                    "dividends_paid_m": -2000.0,
+                }
+            },
+        }
+        model.chart["dcf_sensitivity"] = {
+            "discount_rates": [7.5, 8.5, 9.5],
+            "growth_rates": [4.0, 6.0, 8.0],
+            "values": [
+                [140.0, 160.0, 180.0],
+                [120.0, 138.0, 155.0],
+                [105.0, 118.0, 130.0],
+            ],
+            "base": {"discount_pct": 8.5, "growth_pct": 6.0},
+        }
+        model.chart["analyst"]["rating_counts"] = {
+            "strong_buy": 10,
+            "buy": 20,
+            "hold": 5,
+            "sell": 0,
+            "strong_sell": 0,
+        }
+        model.chart["sentiment_snapshot"] = {
+            "put_call_oi_ratio": 0.45,
+            "short_pct_of_float": 1.2,
+        }
+        model.chart["catalysts"] = {
+            "next_earnings_date": "2026-10-28",
+            "earnings_eps_estimate": 2.45,
+        }
+
+        src = P.build_typst_source(model, {})
+        assert "Historical Financial & Cash-Flow Summary" in src
+        assert "Cash Generation & Capital Returns" in src
+        assert "Street Positioning & Upcoming Catalysts" in src
+        assert "DCF Sensitivity (Implied Value / Share)" in src
+
+        out_typ = tmp_path / "exhibits.typ"
+        out_pdf = tmp_path / "exhibits.pdf"
+        out_typ.write_text(src, encoding="utf-8")
+        typst.compile(str(out_typ), output=str(out_pdf))
+        assert out_pdf.stat().st_size > 1000
+
+    def test_bear_dcf_target_names_bear_case_not_false_reconciliation(self, model):
+        model.rec["target_price"] = 95.0  # equals Bear DCF
+        model.chart["forecast_valuation"] = {
+            "value_per_share": 50.0,
+            "method": "2028 operating income of $40.0bn at 12.0x EV/EBIT",
+        }
+        assert model.matched_dcf_scenario == ("Bear", 95.0)
+        assert model.target_matches_base_dcf is False
+        assert model.target_bridge_required is True
+        src = P.build_typst_source(model, {})
+        assert "*Valuation cross-check.*" in src
+        assert "bear-case unlevered FCF DCF" in src
+        assert "published target does not follow" not in src
+
+    def test_absent_buybacks_render_zero_and_very_high_risk_in_appendix(self, model):
+        model.chart["financials"] = {
+            "cash_flow": {
+                "2025-12-31": {
+                    "operating_cf_m": 1500.0,
+                    "capex_m": -10200.0,
+                    "free_cash_flow_m": -8700.0,
+                }
+            }
+        }
+        headers, rows = model.capital_return_table()
+        assert headers[4] == "Buybacks ($B)"
+        assert rows[0][4] == "$0.0B"
+        assert rows[0][5] == "$0.0B"
+
+        src = P.build_typst_source(model, {})
+        assert "Very High" in src

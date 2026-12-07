@@ -682,3 +682,14 @@ class TestPrintStylesheet:
         )
         assert 'a[href^="http"]::after' in html
         assert 'a[href^="#"]::after { content: none; }' in html
+
+    def test_alignment_and_appendix_valuation_table_not_escaped(self, report_dir):
+        """Narrative prose/tables stay full-width and appendix HTML stays unescaped."""
+        render_html_report("TEST")
+        html = next((report_dir / "TEST" / "html").glob("*.html")).read_text(
+            encoding="utf-8"
+        )
+        assert ".md-content { width: 100%;" in html
+        assert "max-width: 68ch" not in html
+        assert "&lt;div id=&#34;valuation-scenarios&#34;&gt;" not in html
+        assert "Valuation method</h3>" in html

@@ -7,17 +7,17 @@ export function cssVar(name) {
 // Colors pulled live from the active theme so charts re-theme on dark/light.
 export function theme() {
   return {
-    text: cssVar("--text-2") || "#4a5a70",
-    faint: cssVar("--text-3") || "#8a98ab",
-    grid: cssVar("--border") || "#e6eaf1",
-    accent: cssVar("--accent") || "#2563eb",
-    accent2: cssVar("--accent-2") || "#3b82f6",
-    pos: cssVar("--pos") || "#15803d",
-    neg: cssVar("--neg") || "#b91c1c",
-    warn: cssVar("--warn") || "#b45309",
+    text: cssVar("--text-2") || "#475569",
+    faint: cssVar("--text-3") || "#64748b",
+    grid: cssVar("--border") || "#e3e8f0",
+    accent: cssVar("--accent") || "#3b6ef5",
+    accent2: cssVar("--accent-2") || "#6366f1",
+    pos: cssVar("--pos") || "#059669",
+    neg: cssVar("--neg") || "#e11d48",
+    warn: cssVar("--warn") || "#d97706",
     surface: cssVar("--surface") || "#ffffff",
-    ratings: ["#15803d", "#22c55e", cssVar("--warn") || "#d97706", "#ef4444", "#991b1b"],
-    sectors: ["#2563eb", "#16a34a", "#d97706", "#7c3aed", "#dc2626", "#0891b2", "#db2777", "#65a30d", "#ea580c", "#475569"],
+    ratings: ["#059669", "#34d399", cssVar("--warn") || "#d97706", "#fb7185", "#be123c"],
+    sectors: ["#3b6ef5", "#059669", "#d97706", "#7c3aed", "#e11d48", "#0891b2", "#db2777", "#65a30d", "#ea580c", "#475569"],
   };
 }
 

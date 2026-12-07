@@ -65,6 +65,31 @@ class TestBuildForecast:
         assert build_forecast({}, {}) == {}
         assert build_forecast(INCOME, {}) == {}
 
+    def test_hypergrowth_pre_scale_capex_fades_downward_not_upward(self):
+        """Extreme pre-scale startup capex must not pull scaled capex upward."""
+        crwv_income = {
+            "2023-12-31": {"revenue_m": 200.0, "operating_income_m": -50.0},
+            "2024-12-31": {"revenue_m": 1900.0, "operating_income_m": 300.0},
+            "2025-12-31": {"revenue_m": 5100.0, "operating_income_m": 700.0},
+        }
+        crwv_cf = {
+            "2023-12-31": {"operating_cf_m": 50.0, "capex_m": -2800.0},
+            "2024-12-31": {"operating_cf_m": 600.0, "capex_m": -7500.0},
+            "2025-12-31": {"operating_cf_m": 1800.0, "capex_m": -10200.0},
+        }
+        crwv_est = {"0y": {"avg": 12000.0}, "+1y": {"avg": 22000.0}}
+        out = build_forecast(crwv_income, crwv_cf, crwv_est)
+        a, rows = out["assumptions"], out["years"]
+
+        assert a["capex_pct_now"] == pytest.approx(200.0, abs=0.1)
+        assert a["capex_pct_reverting_to"] <= 50.0
+        assert a["capex_pct_reverting_to"] < a["capex_pct_now"]
+        assert (
+            rows[0]["capex_pct_of_revenue"]
+            > rows[1]["capex_pct_of_revenue"]
+            > rows[2]["capex_pct_of_revenue"]
+        )
+
 
 class TestValuation:
     SHARES, NET_DEBT = 10629.0, -50000.0

@@ -15,6 +15,8 @@ tests) take effect immediately without a restart.
 """
 
 import logging
+import threading
+import time
 from typing import Any, Dict, List, Optional
 
 from ...config.settings import settings
@@ -22,6 +24,9 @@ from . import base
 from .yfinance_provider import YFinanceProvider
 
 _logger = logging.getLogger(__name__)
+
+_BREAKER_THRESHOLD = 3
+_BREAKER_COOLDOWN = 60.0
 
 
 def _fmp() -> Optional[base.ProviderBase]:
@@ -87,6 +92,51 @@ def _alpaca() -> Optional[base.ProviderBase]:
 class ProviderRouter:
     def __init__(self) -> None:
         self._yfinance = YFinanceProvider()
+        self._breaker_lock = threading.Lock()
+        self._breakers: Dict[str, Dict[str, Any]] = {}
+
+    def reset_breakers(self) -> None:
+        """Clear all per-provider circuit breakers."""
+        with self._breaker_lock:
+            self._breakers.clear()
+
+    def _provider_name(self, provider: base.ProviderBase) -> str:
+        return str(getattr(provider, "name", provider.__class__.__name__))
+
+    def _is_breaker_open(self, name: str) -> bool:
+        if name == "yfinance":
+            return False
+        with self._breaker_lock:
+            entry = self._breakers.get(name)
+            if not entry:
+                return False
+            if time.monotonic() < entry["open_until"]:
+                return True
+            # Cooldown expired — allow a half-open probe
+            return False
+
+    def _record_success(self, name: str) -> None:
+        if name == "yfinance":
+            return
+        with self._breaker_lock:
+            self._breakers.pop(name, None)
+
+    def _record_failure(self, name: str) -> None:
+        if name == "yfinance":
+            return
+        with self._breaker_lock:
+            entry = self._breakers.setdefault(name, {"failures": 0, "open_until": 0.0})
+            entry["failures"] += 1
+            if entry["failures"] >= _BREAKER_THRESHOLD:
+                entry["open_until"] = time.monotonic() + _BREAKER_COOLDOWN
+                if entry["failures"] == _BREAKER_THRESHOLD:
+                    _logger.warning(
+                        "[provider-breaker] %s tripped after %d consecutive "
+                        "failures; skipping for %.0fs",
+                        name,
+                        entry["failures"],
+                        _BREAKER_COOLDOWN,
+                    )
 
     def _price_chain(self) -> List[base.ProviderBase]:
         # Alpaca leads: it is the only source here that reports the previous
@@ -104,16 +154,23 @@ class ProviderRouter:
         than as an error.
         """
         for provider in self._price_chain():
+            name = self._provider_name(provider)
+            if self._is_breaker_open(name):
+                continue
             fn = getattr(provider, "get_last_close", None)
             if not fn:
                 continue
             try:
                 result = fn(symbol)
             except Exception as exc:  # pragma: no cover - defensive
-                _logger.warning("%s get_last_close failed: %s", provider.name, exc)
+                _logger.warning("%s get_last_close failed: %s", name, exc)
+                self._record_failure(name)
                 continue
             if result and not result.get("error"):
+                self._record_success(name)
                 return result
+            if isinstance(result, dict) and result.get("error"):
+                self._record_failure(name)
         return {}
 
     def _fundamentals_chain(self) -> List[base.ProviderBase]:
@@ -154,12 +211,24 @@ class ProviderRouter:
     ) -> Dict[str, Any]:
         last: Dict[str, Any] = {}
         for provider in chain:
+            name = self._provider_name(provider)
+            if self._is_breaker_open(name):
+                continue
             fn = getattr(provider, method, None)
             if fn is None:
                 continue
-            result = fn(*args)
+            try:
+                result = fn(*args)
+            except Exception as exc:
+                _logger.warning("%s.%s raised: %s", name, method, exc)
+                self._record_failure(name)
+                last = {"error": str(exc)}
+                continue
             if base.is_capable(result):
+                self._record_success(name)
                 return result
+            if isinstance(result, dict) and "error" in result:
+                self._record_failure(name)
             last = result or last
         return last
 
@@ -176,9 +245,20 @@ class ProviderRouter:
         Polygon isn't configured; callers must treat that as "skip this
         cycle," not an error."""
         polygon = _polygon()
-        if polygon is None:
+        if polygon is None or self._is_breaker_open("polygon"):
             return {}
-        return polygon.get_batch_quotes(symbols)  # type: ignore[attr-defined]
+        try:
+            res = polygon.get_batch_quotes(symbols)  # type: ignore[attr-defined]
+            if isinstance(res, dict) and "error" in res:
+                self._record_failure("polygon")
+                return {}
+            if res:
+                self._record_success("polygon")
+            return res
+        except Exception as exc:
+            _logger.warning("polygon.get_batch_quotes failed: %s", exc)
+            self._record_failure("polygon")
+            return {}
 
     # ── fundamentals/depth (FMP → yfinance) ───────────────────────────────
     def get_statements(self, symbol: str, years: int = 10) -> Dict[str, Any]:
@@ -280,18 +360,37 @@ class ProviderRouter:
     # ── introspection (GET /api/providers/status) ─────────────────────────
     def status(self) -> Dict[str, Any]:
         return {
-            "fmp": {"configured": bool(settings.fmp_api_key)},
-            "polygon": {"configured": bool(settings.polygon_api_key)},
+            "fmp": {
+                "configured": bool(settings.fmp_api_key),
+                "circuit_open": self._is_breaker_open("fmp"),
+            },
+            "polygon": {
+                "configured": bool(settings.polygon_api_key),
+                "circuit_open": self._is_breaker_open("polygon"),
+            },
             "alpaca": {
                 "configured": bool(
                     settings.alpaca_api_key and settings.alpaca_api_secret
-                )
+                ),
+                "circuit_open": self._is_breaker_open("alpaca"),
             },
-            "sec_api": {"configured": bool(settings.sec_api_key)},
-            "finnhub": {"configured": bool(settings.finnhub_api_key)},
-            "alpha_vantage": {"configured": bool(settings.alpha_vantage_api_key)},
-            "marketaux": {"configured": bool(settings.marketaux_api_key)},
-            "yfinance": {"configured": True},  # always available, keyless
+            "sec_api": {
+                "configured": bool(settings.sec_api_key),
+                "circuit_open": self._is_breaker_open("sec_api"),
+            },
+            "finnhub": {
+                "configured": bool(settings.finnhub_api_key),
+                "circuit_open": self._is_breaker_open("finnhub"),
+            },
+            "alpha_vantage": {
+                "configured": bool(settings.alpha_vantage_api_key),
+                "circuit_open": self._is_breaker_open("alpha_vantage"),
+            },
+            "marketaux": {
+                "configured": bool(settings.marketaux_api_key),
+                "circuit_open": self._is_breaker_open("marketaux"),
+            },
+            "yfinance": {"configured": True, "circuit_open": False},
         }
 
 

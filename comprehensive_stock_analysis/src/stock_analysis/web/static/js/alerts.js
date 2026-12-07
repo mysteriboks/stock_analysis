@@ -1,5 +1,7 @@
 // Alerts view: notification settings form + recent alert log.
 import { $, el, fetchJSON } from "./util.js";
+import { toast, mountEmptyState } from "./ui.js";
+import { openTickerDrawer } from "./drawer.js";
 
 export async function loadAlerts() {
   $("#alert-settings-form").onsubmit = onSaveSettings;
@@ -40,10 +42,12 @@ async function onSaveSettings(ev) {
       body: JSON.stringify(payload),
     });
     status.textContent = "Saved.";
+    toast("Alert settings saved", { tone: "success" });
     $("#alert-smtp-password").value = "";
     await loadSettings();
   } catch (err) {
     status.textContent = "Error: " + err.message;
+    toast(err.message, { tone: "error" });
   }
   setTimeout(() => { if (status.textContent !== "Saving…") status.textContent = ""; }, 3000);
 }
@@ -56,6 +60,11 @@ async function loadLog() {
   try {
     items = await fetchJSON("/api/alerts?limit=100");
   } catch (_) { items = []; }
+  mountEmptyState(empty, {
+    icon: "ic-bell",
+    title: "No alerts fired yet",
+    subtitle: "Alerts appear here when scheduled rules or recommendation changes trigger.",
+  });
   empty.classList.toggle("hidden", items.length > 0);
   items.forEach((it) => box.append(logItem(it)));
 }
@@ -64,6 +73,12 @@ function logItem(it) {
   return el("div", { class: "alert-log-item" },
     el("span", { class: "alert-log-dot" }),
     el("div", { class: "alert-log-body" },
-      el("div", { class: "alert-log-reason" }, `${it.symbol}: ${it.reason}`),
+      el("div", { class: "alert-log-reason" },
+        el("button", {
+          type: "button",
+          class: "ticker-link",
+          onclick: () => openTickerDrawer(it.symbol),
+        }, it.symbol),
+        document.createTextNode(`: ${it.reason}`)),
       el("div", { class: "alert-log-meta" }, (it.timestamp || "").replace("T", " "))));
 }

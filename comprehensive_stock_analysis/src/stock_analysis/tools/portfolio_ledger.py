@@ -5,10 +5,14 @@ them rather than stored, so a corrected or re-imported transaction history
 never leaves stale numbers behind.
 """
 
+import logging
 from collections import defaultdict, deque
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
+_logger = logging.getLogger(__name__)
 _EPS = 1e-9
+_DEC_EPS = Decimal("1e-9")
 
 
 def compute_positions(transactions: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -29,12 +33,13 @@ def compute_positions(transactions: List[Dict[str, Any]]) -> Dict[str, Dict[str,
     for symbol, txs in by_symbol.items():
         ordered = sorted(txs, key=lambda t: (t["date"], t.get("id") or 0))
         lots: deque = deque()
-        realized_pnl = 0.0
+        realized_pnl = Decimal("0")
+        oversold_qty = Decimal("0")
 
         for t in ordered:
-            qty = float(t["qty"])
-            price = float(t["price"])
-            fees = float(t.get("fees") or 0)
+            qty = Decimal(str(t["qty"]))
+            price = Decimal(str(t["price"]))
+            fees = Decimal(str(t.get("fees") or 0))
             if qty <= 0:
                 continue
             if t["side"] == "buy":
@@ -45,29 +50,42 @@ def compute_positions(transactions: List[Dict[str, Any]]) -> Dict[str, Dict[str,
             elif t["side"] == "sell":
                 remaining = qty
                 proceeds_per_share = price - (fees / qty)
-                while remaining > _EPS and lots:
+                while remaining > _DEC_EPS and lots:
                     lot = lots[0]
                     consumed = min(lot["qty"], remaining)
                     realized_pnl += consumed * (proceeds_per_share - lot["cost_basis"])
                     lot["qty"] -= consumed
                     remaining -= consumed
-                    if lot["qty"] <= _EPS:
+                    if lot["qty"] <= _DEC_EPS:
                         lots.popleft()
+                if remaining > _DEC_EPS:
+                    oversold_qty += remaining
+                    _logger.warning(
+                        "portfolio ledger oversell ignored for %s: "
+                        "%.6f share(s) sold beyond open long lots",
+                        symbol,
+                        float(remaining),
+                    )
 
-        open_qty = sum(lot["qty"] for lot in lots)
-        cost_basis_total = sum(lot["qty"] * lot["cost_basis"] for lot in lots)
-        avg_cost = (cost_basis_total / open_qty) if open_qty > _EPS else 0.0
+        open_qty = sum((lot["qty"] for lot in lots), Decimal("0"))
+        cost_basis_total = sum(
+            (lot["qty"] * lot["cost_basis"] for lot in lots), Decimal("0")
+        )
+        avg_cost = (
+            (cost_basis_total / open_qty) if open_qty > _DEC_EPS else Decimal("0")
+        )
 
         positions[symbol] = {
             "symbol": symbol,
-            "qty": round(open_qty, 6),
-            "avg_cost": round(avg_cost, 4),
-            "cost_basis_total": round(cost_basis_total, 2),
-            "realized_pnl": round(realized_pnl, 2),
+            "qty": round(float(open_qty), 6),
+            "avg_cost": round(float(avg_cost), 4),
+            "cost_basis_total": round(float(cost_basis_total), 2),
+            "realized_pnl": round(float(realized_pnl), 2),
+            "oversold_qty": round(float(oversold_qty), 6),
             "lots": [
                 {
-                    "qty": round(lot["qty"], 6),
-                    "cost_basis": round(lot["cost_basis"], 4),
+                    "qty": round(float(lot["qty"]), 6),
+                    "cost_basis": round(float(lot["cost_basis"]), 4),
                     "date": lot["date"],
                 }
                 for lot in lots

@@ -51,23 +51,42 @@ _HTML_TEMPLATE = """\
 <title>{{ symbol }} — Equity Research Report</title>
 <style>
   :root {
+    --bg-page: #ffffff; --bg-surface: #ffffff; --bg-zebra: #fbfdfe;
+    --bg-rec: #ebf8ff; --border-rec: #bee3f8; --bg-exec: #f0fff4;
+    --bg-code: #edf2f7; --bg-pre: #f1f5f9; --quote-ink: #555555;
+    --h3-ink: #2d3748;
     --ink: #1a202c; --ink-soft: #4a5568; --ink-faint: #718096;
     --brand: #1a365d; --accent: #2b6cb0; --line: #e2e8f0; --bg-soft: #f7fafc;
     --green: #276749; --green-bg: #c6f6d5; --amber: #744210; --amber-bg: #fefcbf;
     --red: #822727; --red-bg: #fed7d7;
   }
+  :root[data-theme="dark"] {
+    --bg-page: #0f1724; --bg-surface: #141e30; --bg-zebra: rgba(255, 255, 255, 0.025);
+    --bg-rec: rgba(91, 140, 255, 0.12); --border-rec: rgba(91, 140, 255, 0.30);
+    --bg-exec: rgba(16, 185, 129, 0.12);
+    --bg-code: rgba(255, 255, 255, 0.08); --bg-pre: #0b121e; --quote-ink: #94a3b8;
+    --h3-ink: #cbd5e1;
+    --ink: #e2e8f0; --ink-soft: #94a3b8; --ink-faint: #64748b;
+    --brand: #93c5fd; --accent: #5b8cff;
+    --line: rgba(255, 255, 255, 0.10); --bg-soft: #162133;
+    --green: #34d399; --green-bg: rgba(16, 185, 129, 0.16);
+    --amber: #fbbf24; --amber-bg: rgba(245, 158, 11, 0.16);
+    --red: #fb7185; --red-bg: rgba(244, 63, 94, 0.16);
+  }
   * { box-sizing: border-box; }
+  html { background: var(--bg-page); }
   body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
       "Helvetica Neue", Arial, sans-serif;
-         max-width: 1000px; margin: 0 auto; color: var(--ink); line-height: 1.65;
-         padding: 0 24px 48px
+         max-width: 1000px; margin: 0 auto; color: var(--ink);
+         background: var(--bg-page); line-height: 1.65;
+         padding: 0 24px 48px;
          font-size: 15.5px; -webkit-font-smoothing: antialiased; }
   .report-header { display: flex; align-items: center; gap: 18px; padding: 28px 0 18px;
                    border-bottom: 3px solid var(--brand); margin-bottom: 6px; }
   .logo { width: 56px; height: 56px; border-radius: 12px; background: var(--bg-soft);
           display: flex; align-items: center; justify-content: center;
-          border: 1px solid var(--line)
+          border: 1px solid var(--line);
           overflow: hidden; flex-shrink: 0; }
   .logo img { width: 40px; height: 40px; }
   .logo-fallback { font-size: 1.5em; font-weight: 700; color: var(--brand); }
@@ -80,13 +99,19 @@ _HTML_TEMPLATE = """\
           padding: 3px 12px; font-size: 0.82em; color: var(--ink-soft); }
   h2 { color: var(--brand); margin-top: 40px; font-size: 1.25em;
        border-bottom: 1px solid var(--line); padding-bottom: 8px; }
-  h3 { color: #2d3748; margin: 22px 0 8px; font-size: 1.05em; }
+  h3 { color: var(--h3-ink); margin: 22px 0 8px; font-size: 1.05em; }
   h4 { color: var(--ink-soft); margin: 16px 0 6px; }
-  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em; }
-  th, td { border: 1px solid var(--line); padding: 8px 12px; text-align: left; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.93em;
+          font-variant-numeric: tabular-nums; }
+  th, td { border: 1px solid var(--line); padding: 8px 12px; text-align: left;
+           vertical-align: top; }
   th { background: var(--bg-soft); font-weight: 600; color: var(--ink-soft);
        text-transform: uppercase; font-size: 0.8em; letter-spacing: 0.4px; }
-  tr:nth-child(even) td { background: #fbfdfe; }
+  tr:nth-child(even) td { background: var(--bg-zebra); }
+  #valuation-scenarios th:not(:first-child),
+  #valuation-scenarios td:not(:first-child),
+  #dcf-sensitivity th:not(:first-child),
+  #dcf-sensitivity td:not(:first-child) { text-align: right; }
   .badge { display: inline-block; padding: 6px 20px; border-radius: 20px;
   font-weight: 700;
            font-size: 1.05em; letter-spacing: 1.2px; }
@@ -94,16 +119,16 @@ _HTML_TEMPLATE = """\
   .hold { background: var(--amber-bg); color: var(--amber); }
   .sell { background: var(--red-bg); color: var(--red); }
   .meta { color: var(--ink-faint); font-size: 0.85em; }
-  .card { background: var(--bg-soft); border-left: 4px solid #4299e1;
+  .card { background: var(--bg-soft); border-left: 4px solid var(--accent);
   padding: 16px 20px;
           margin: 12px 0; border-radius: 0 8px 8px 0; }
-  .rec-card { background: #ebf8ff; border: 1px solid #bee3f8;
+  .rec-card { background: var(--bg-rec); border: 1px solid var(--border-rec);
   border-left: 5px solid var(--accent);
               padding: 22px 26px; margin: 24px 0; border-radius: 10px; }
-  .exec-card { background: #f0fff4; border-left: 4px solid #38a169; padding: 16px 20px;
-               margin: 12px 0; border-radius: 0 8px 8px 0; }
-  .chart { background: #fff; border: 1px solid var(--line); border-radius: 10px;
-           padding: 16px 12px 8px; margin: 14px 0; }
+  .exec-card { background: var(--bg-exec); border-left: 4px solid var(--green);
+               padding: 16px 20px; margin: 12px 0; border-radius: 0 8px 8px 0; }
+  .chart { background: var(--bg-surface); border: 1px solid var(--line);
+           border-radius: 10px; padding: 16px 12px 8px; margin: 14px 0; }
   .chart svg { width: 100%; height: auto; display: block; }
   .stat-grid { display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
@@ -114,25 +139,23 @@ _HTML_TEMPLATE = """\
   .stat .label { font-size: 0.74em; text-transform: uppercase; letter-spacing: 0.5px;
                  color: var(--ink-faint); margin-bottom: 2px; }
   .stat .value { font-size: 1.15em; font-weight: 650; color: var(--ink); }
-  .detail-section { background: #fff; border: 1px solid var(--line);
+  .detail-section { background: var(--bg-surface); border: 1px solid var(--line);
   border-radius: 10px;
                     padding: 24px 28px; margin: 24px 0; }
   .detail-section h2 { margin-top: 0; border: none; }
   .toc { background: var(--bg-soft); border: 1px solid var(--line); border-radius: 10px;
          padding: 16px 24px; margin: 24px 0; }
-  .toc ul { margin: 6px 0; columns: 2; }
+  .toc ul { margin: 8px 0 0; display: grid; grid-template-columns: 1fr 1fr;
+            gap: 4px 24px; }
   .toc a { color: var(--accent); text-decoration: none; }
   .toc a:hover { text-decoration: underline; }
   hr { border: none; border-top: 1px solid var(--line); margin: 36px 0; }
   ul { margin: 6px 0; padding-left: 24px; }
   li { margin: 4px 0; }
   .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-  @media (max-width: 640px) { .two-col, .toc ul { grid-template-columns: 1fr;
-  columns: 1; } }
-  /* Appendix body copy is dense reference material read in long stretches, so
-     it gets a narrower measure and more line spacing than the main narrative —
-     ~75 characters is where continuous prose stays comfortable to scan. */
-  .md-content { max-width: 68ch; line-height: 1.72; }
+  @media (max-width: 640px) { .two-col, .toc ul { grid-template-columns: 1fr; } }
+  /* Keep narrative prose and tables flush with headings, charts, and cards. */
+  .md-content { width: 100%; line-height: 1.72; }
   .md-content p { margin: 12px 0; }
   .md-content ul, .md-content ol { padding-left: 24px; }
   .md-content li { margin: 6px 0; }
@@ -149,12 +172,12 @@ _HTML_TEMPLATE = """\
      structure is visible at a glance. */
   .md-content p > strong:first-child { color: var(--ink); }
   .md-content table { font-size: 0.94em; }
-  .md-content code { background: #edf2f7; padding: 2px 5px; border-radius: 3px;
+  .md-content code { background: var(--bg-code); padding: 2px 5px; border-radius: 3px;
   font-size: 0.88em; }
-  .md-content pre { background: #f1f5f9; padding: 14px; border-radius: 6px;
+  .md-content pre { background: var(--bg-pre); padding: 14px; border-radius: 6px;
   overflow: auto; }
-  .md-content blockquote { border-left: 3px solid #4299e1; margin: 10px 0;
-  padding-left: 14px; color: #555; }
+  .md-content blockquote { border-left: 3px solid var(--accent); margin: 10px 0;
+  padding-left: 14px; color: var(--quote-ink); }
   details.detail-section summary { cursor: pointer; font-size: 1.05em;
   color: var(--brand);
     padding: 4px 0; list-style-position: outside; }
@@ -756,7 +779,7 @@ _HTML_TEMPLATE = """\
 
 {% if scenarios_table %}
 <h3 style="margin-bottom:.3em">Valuation method</h3>
-{{ scenarios_table }}
+{{ scenarios_table | safe }}
 {% endif %}
 
 <h3 style="margin-bottom:.3em">Risk and confidence scales</h3>

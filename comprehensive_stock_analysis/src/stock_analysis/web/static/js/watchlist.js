@@ -1,5 +1,7 @@
 // Watchlist: add/remove symbols, see latest rec + freshness, analyze one or all.
 import { $, el, fetchJSON, fmtNum, fmtMoney, badgeClass, navigate, sparkline, theme, timeAgo, debounce, attachSortHeaders, sortByAccessor } from "./util.js";
+import { toast, mountEmptyState, skeletonRows } from "./ui.js";
+import { openTickerDrawer } from "./drawer.js";
 
 let watchlist = [];
 let historyBySymbol = {};
@@ -13,7 +15,7 @@ export async function loadWatchlist() {
   const empty = $("#watchlist-empty");
   empty.classList.add("hidden");
   body.innerHTML = "";
-  for (let i = 0; i < 3; i++) body.append(el("tr", {}, el("td", { colspan: "7" }, el("div", { class: "skeleton sk-row" }))));
+  body.append(skeletonRows(3, 7));
 
   const [wl, hist] = await Promise.all([
     fetchJSON("/api/watchlist").catch(() => ({ items: [] })),
@@ -37,6 +39,11 @@ export async function loadWatchlist() {
      null, (w) => (historyBySymbol[w.symbol] || {}).mtime, null],
     (accessor, dir) => { sortAccessor = accessor; sortDir = dir; render(); });
   render();
+  mountEmptyState(empty, {
+    icon: "ic-eye",
+    title: "Your watchlist is empty",
+    subtitle: "Add ticker symbols above to monitor recommendations, trends, and live quotes.",
+  });
   empty.classList.toggle("hidden", watchlist.length > 0);
   // Only start polling if something is actually in flight — otherwise this
   // would recurse forever (tick finds nothing active -> reloads -> polls again).
@@ -59,12 +66,13 @@ async function onRefreshPrices() {
     const data = await fetchJSON("/api/watchlist/quotes");
     liveQuotes = data.quotes || {};
     if (!Object.keys(liveQuotes).length) {
-      alert("Live price refresh requires a Polygon API key to be configured.");
+      toast("Live price refresh requires a Polygon API key to be configured.", { tone: "warn" });
       return;
     }
+    toast("Live quotes updated", { tone: "success" });
     render();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { tone: "error" });
   } finally {
     btn.disabled = false;
   }
@@ -86,20 +94,45 @@ async function onAdd(ev) {
     });
     symbolInput.value = "";
     notesInput.value = "";
+    toast(`Added ${symbol} to watchlist`, { tone: "success" });
     await loadWatchlist();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { tone: "error" });
   } finally {
     btn.disabled = false;
   }
 }
 
 async function onRemove(symbol) {
+  const prev = watchlist.slice();
+  const removed = watchlist.find((w) => w.symbol === symbol);
+  watchlist = watchlist.filter((w) => w.symbol !== symbol);
+  render();
+  $("#watchlist-empty").classList.toggle("hidden", watchlist.length > 0);
   try {
     await fetchJSON(`/api/watchlist/${symbol}`, { method: "DELETE" });
-    await loadWatchlist();
+    toast(`Removed ${symbol}`, {
+      tone: "info",
+      actionLabel: "Undo",
+      onAction: async () => {
+        try {
+          await fetchJSON("/api/watchlist", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ symbol, notes: removed?.notes || "" }),
+          });
+          toast(`Restored ${symbol}`, { tone: "success" });
+          await loadWatchlist();
+        } catch (err) {
+          toast(err.message, { tone: "error" });
+        }
+      },
+    });
   } catch (err) {
-    alert(err.message);
+    watchlist = prev;
+    render();
+    $("#watchlist-empty").classList.toggle("hidden", watchlist.length > 0);
+    toast(err.message, { tone: "error" });
   }
 }
 
@@ -110,9 +143,10 @@ async function onAnalyzeOne(symbol) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ symbol, depth: "standard", asset_type: "auto", use_cache: true }),
     });
+    toast(`Queued analysis for ${symbol}`, { tone: "success" });
     if (await refreshJobChips()) ensurePolling();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { tone: "error" });
   }
 }
 
@@ -125,9 +159,10 @@ async function onAnalyzeAll() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ depth: "standard", use_cache: true }),
     });
+    toast("Queued watchlist analyses", { tone: "success" });
     if (await refreshJobChips()) ensurePolling();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { tone: "error" });
   } finally {
     btn.disabled = false;
   }
@@ -199,7 +234,14 @@ function row(w) {
     });
   }
 
-  tr.append(el("td", {}, el("div", { class: "wl-sym" }, w.symbol), w.notes ? el("div", { class: "wl-notes" }, w.notes) : null));
+  tr.append(el("td", {},
+    el("button", {
+      type: "button",
+      class: "ticker-link wl-sym",
+      title: `Quick view ${w.symbol}`,
+      onclick: (e) => { e.stopPropagation(); openTickerDrawer(w.symbol); },
+    }, w.symbol),
+    w.notes ? el("div", { class: "wl-notes" }, w.notes) : null));
 
   if (h) {
     tr.append(el("td", {}, h.recommendation

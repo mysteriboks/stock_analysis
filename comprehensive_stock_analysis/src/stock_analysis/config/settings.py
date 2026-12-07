@@ -24,6 +24,18 @@ class Settings(BaseSettings):
     # ── API Keys ──────────────────────────────────────────────────────────────
     openai_api_key: Optional[str] = Field(None, validation_alias="OPENAI_API_KEY")
     anthropic_api_key: Optional[str] = Field(None, validation_alias="ANTHROPIC_API_KEY")
+    gemini_api_key: Optional[str] = Field(None, validation_alias="GEMINI_API_KEY")
+    google_api_key: Optional[str] = Field(None, validation_alias="GOOGLE_API_KEY")
+    openrouter_api_key: Optional[str] = Field(
+        None, validation_alias="OPENROUTER_API_KEY"
+    )
+    openrouter_base_url: str = Field(
+        "https://openrouter.ai/api/v1", validation_alias="OPENROUTER_BASE_URL"
+    )
+    openrouter_site_url: str = Field("", validation_alias="OPENROUTER_SITE_URL")
+    openrouter_app_name: str = Field(
+        "Comprehensive Stock Analysis", validation_alias="OPENROUTER_APP_NAME"
+    )
     fred_api_key: str = Field("demo", validation_alias="FRED_API_KEY")
     # Required by SEC EDGAR terms of service — set to a real contact email.
     # A warning is logged at startup if the placeholder default is still in use.
@@ -92,6 +104,8 @@ class Settings(BaseSettings):
     # Hard per-run LLM-call cap — safety stop against runaway agent loops.
     # ~2x a worst-case legitimate deep run; a normal standard run uses <60.
     max_llm_calls_per_run: int = Field(300, validation_alias="MAX_LLM_CALLS_PER_RUN")
+    # Optional hard per-run token cap (0 = disabled). Checked before each call.
+    max_llm_tokens_per_run: int = Field(0, validation_alias="MAX_LLM_TOKENS_PER_RUN")
     # Soft quota alert — log a WARNING when a run's total tokens exceed this.
     # 0 disables. Provider-agnostic (tokens, not a hard-coded price table).
     llm_token_alert: int = Field(0, validation_alias="LLM_TOKEN_ALERT")

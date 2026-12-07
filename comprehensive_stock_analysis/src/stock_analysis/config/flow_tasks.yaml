@@ -9,117 +9,40 @@ shared:
   # Appended to every analysis stage description (after the collected-data block)
   rigor_footer: |
     RIGOR REQUIREMENTS:
-    - NO INLINE SOURCE REFERENCES, and no bracketed citation markers of any
-      kind — no '[1]', '[2][3]', no footnote digits, no '(see above)'. A figure
-      trailed by a marker after every sentence is unreadable, and this document
-      carries its sources once, in the closing section. Never attach a
-      provenance note to a figure in the body — no '(source: ...)', '(Source: ...)', '(same source)',
-      '(per the ... tool)', '(as-of ...)', and no backticked field or tool names.
-      Provenance belongs in the closing 'Data Sources & Gaps' section, once,
-      and nowhere else. Write 'Revenue was $130,497M in FY2025, up 11% year over
-      year.' — never 'Revenue $130,497M (source: Yahoo Finance statements, as of
-      2026-08-14)'. Repeating a citation after every number is the single fastest
-      way to make a report unreadable.
-    - A figure's fiscal period is part of the sentence, not a citation: write
-      'in FY2025' or 'in the June 2026 quarter' inline, as prose.
-    - NEVER print the internal tool or function name that produced the data.
-      Strings like 'free_economic_data_collector', 'free_web_search_tool', or
-      'per the risk_calculator_tool' must never appear anywhere in the report,
-      including the Data Sources & Gaps section — name the real-world source
-      instead ('Yahoo Finance', 'SEC EDGAR', 'FRED', 'CNN Fear & Greed',
-      'Stocktwits').
-    - Write numbers in prose, not as raw data fields. Convert machine keys into
-      the words a reader uses: 'dollar_index.latest=99.67, change_1m_pct=-1.3'
-      becomes 'the US dollar index stood at 99.67, down 1.3% over the past
-      month'. Never paste key=value pairs, JSON fragments, snake_case field
-      names, or variable paths into the report body.
-    - Include a figure only if it bears on THIS company's investment case, and
-      say why in the same sentence. A macro series with no stated link to the
-      business is noise — drop it rather than listing it for completeness.
-    - Never invent a number. If a value is unavailable, simply leave it out and
-      make the point qualitatively — do not refuse the whole task because one
-      input is missing.
-    - NEVER narrate the pipeline. The reader is a client, not an operator: they
-      must never learn which source answered, which one did not, what was
-      retried, or what a run did or did not fetch. Phrases like 'in this run',
-      'in the provided dataset', 'from the provided inputs', 'not quantified in
-      the data supplied', 'the tool returned', 'we fell back to', 'since FRED
-      was unavailable', and '(see Data Sources & Gaps)' must never appear in
-      the body. Write 'Peer margin comparisons are not covered here.' or better,
-      omit the point entirely — never 'peer margins were unavailable in this
-      run'. Provenance and gaps belong ONLY in the closing 'Data Sources &
-      Gaps' section.
-    - State the methodology behind any derived metric (e.g. 'VaR: 95% confidence,
-      1-day horizon, 1-year daily returns'; 'beta vs ^GSPC, 1-year daily window';
-      DCF assumptions must be disclosed).
-    - NEVER reproduce raw error messages, HTTP status codes (403, 404, 429),
-      stack traces, or words like 'failed'/'error' in the report body. This is a
-      client-facing document.
-    - When a quantitative source is unavailable, FILL THE GAP qualitatively: use
-      your web search tool (if available) or well-established general knowledge.
-      Attribute the *kind* of evidence when it matters to the reader's trust
-      ('based on recent press coverage'), but never contrast it against what the
-      pipeline failed to supply — 'based on general industry knowledge' is fine,
-      'based on general industry knowledge, not platform data' is not. A missing
-      source must result in a qualitative paragraph, never an empty section and
-      never an explanation of the absence.
-    - End the report with a '## Data Sources & Gaps' section listing each source
-      used (with as-of date) and each data item that was unavailable or
-      qualitatively substituted.
+    - Write clean, client-ready prose without inline citation markers, footnote digits, or parenthetical tags — keep all source attribution strictly inside the closing '## Data Sources & Gaps' section using real-world names ('Yahoo Finance', 'SEC EDGAR', 'FRED', 'Stocktwits'), never internal function/tool names.
+    - State each figure's fiscal period inline as natural prose ('Revenue reached $130.5B in FY2025, up 11% year over year'), and convert all machine keys/JSON fields into plain-English metrics.
+    - Include quantitative figures only when tied directly to {symbol}'s investment thesis; state methodology once for derived metrics (VaR confidence/horizon, beta window, DCF assumptions).
+    - Keep the body free of pipeline mechanics, data-fetch commentary, raw HTTP codes, or error messages. When a quantitative input is absent, substitute qualitative context via web search or domain knowledge and record the substitution only in '## Data Sources & Gaps'.
+    - Do not invoke data-fetching tools for figures already provided in the XML data blocks; call tools only for genuine gaps or explicit calculations.
+    - Conclude with '## Data Sources & Gaps' listing sources used (with as-of dates) and any absent or qualitatively substituted items.
 
-  # Appended to the synthesis stages (recommendation, report). Those produce
-  # client-facing prose but do NOT take the collected-data wrapper or the full
-  # rigor_footer, so until this existed they were the only stages with no ban on
-  # narrating the pipeline — which is exactly where "I cannot cite", "the data
-  # package provided in the prompt" and "this is the first recorded
-  # recommendation" reached shipped reports. Deliberately a short subset of
-  # rigor_footer: these stages write no 'Data Sources & Gaps' section, so the
-  # rules about where provenance belongs do not apply to them.
+  # Appended to the synthesis stages (recommendation, report), which omit the
+  # collected-data wrapper and write no 'Data Sources & Gaps' section. Kept
+  # completely static so it forms a cacheable prefix across runs/stages.
   client_prose_rules: |
     WRITING RULES:
-    - NEVER narrate the pipeline. The reader is a client, not an operator. They
-      must never learn what was fetched, what was missing, which source
-      answered, or that a data package/prompt/run exists. Phrases like 'the
-      data package provided in the prompt', 'I cannot cite', 'in the provided
-      dataset', 'from the source material', 'in this run' and 'not available in
-      the collected data' must never appear. If something is unknown, either
-      make the point qualitatively or omit it — never explain the absence.
-    - NEVER mention internal bookkeeping. Whether a prior recommendation exists
-      on record is not the reader's concern: never write 'this is the first
-      recorded recommendation', 'no prior analysis on record', or any comment
-      on the absence of history.
-    - NEVER print internal tool or function names, raw error messages, HTTP
-      status codes, stack traces, or the words 'failed'/'error'.
-    - Write numbers in prose, not machine fields: no key=value pairs, no JSON
-      fragments, no snake_case field names.
-    - No citation markers or bracketed references anywhere — no '[1]', no
-      footnote digits, no '(source: ...)'. Sources belong in one closing
-      section, never trailing individual sentences.
-    - Never invent a number. Quote a price only from the stated as-of snapshot.
+    - Write directly for an external investor as an authoritative analyst; avoid pipeline narration, data-availability apologies, prompt/run references, or internal history-record commentary.
+    - Keep tool names, raw errors, HTTP status codes, JSON/key=value syntax, and inline bracketed/parenthetical citations out of the prose.
+    - Never invent figures: quote current price and multiples only from the provided market snapshot and verified stage inputs.
+    - In peer comparison tables, include only columns populated for every listed peer (preferring the verified metrics in peer data such as Market Cap, Forward P/E, Revenue Growth, Gross Margin, and Operating Margin) rather than leaving blank or '—' cells; handle one-off missing peer metrics in prose.
 
-    MARKET SNAPSHOT: {snapshot_data}
-
-  # Prepended to {historical_context} by _format_historical_context, but ONLY
-  # when prior calls actually exist. Previously the instruction sat
-  # unconditionally in the recommendation prompt beside a "No prior analysis on
-  # record" filler, so every first-time (and every CLI) run dutifully told the
-  # reader it was "the first recorded recommendation" — internal bookkeeping in
-  # a client document. No history now means no block and nothing to comment on.
+  # Prepended to {historical_context} by _format_historical_context when prior
+  # calls exist on record.
   history_instruction: |
-    State whether your recommendation is consistent with, or a departure from,
-    the prior calls recorded above, and explain why. Do not mention the record
-    itself — write about the view, not about what is on file.
+    State whether your recommendation aligns with or departs from the prior calls above and explain why, focusing strictly on the evolving thesis rather than the record itself.
 
-  # Collected-data context appended to every analysis stage description
+  # Collected-data context appended AFTER instructions/rigor_footer so the static
+  # prefix remains cacheable across runs and stages.
   with_data_suffix: |
-    Use the following pre-collected data as your primary source:
+    Write clean, publication-ready markdown (prose, bullets, and tables — never raw JSON or code blocks).
+
+    <market_snapshot>
+    {snapshot_data}
+    </market_snapshot>
+
+    <collected_data>
     {collected_data}
-
-    MARKET SNAPSHOT: {snapshot_data}
-
-    Write your response as human-readable markdown — prose, bullet points and
-    tables — because it is published to clients as-is; raw JSON or code blocks
-    would appear in the report verbatim.
+    </collected_data>
 
   # Expected output for the parallel analysis stages
   stage_expected_output: >-
@@ -143,6 +66,7 @@ collect_data:
     6. Current market data: price, market cap, key valuation multiples, margins.
     7. Macro context: relevant economic indicators (rates, GDP, sector conditions).
     Pull from SEC EDGAR filings (focus on MD&A), recent earnings commentary, and news.
+    Quantitative market, financial, analyst, and ownership metrics are already collected deterministically — focus strictly on concise qualitative context (under 1,200 words) using at most 2–3 targeted tool calls.
   etf: |
     Collect comprehensive data for the ETF {symbol}, covering each of:
     1. Mandate: which index or theme the fund tracks, and its methodology
@@ -158,6 +82,7 @@ collect_data:
     Funds have no management team, earnings calls, guidance or insiders — do
     not look for those, and do not report their absence. Pull from the fund's
     own factsheet and prospectus rather than corporate filings.
+    Quantitative fund, market, and portfolio metrics are already collected deterministically — focus strictly on concise qualitative context (under 1,200 words) using at most 2–3 targeted tool calls.
   # Two variants, keyed like the descriptions above. These were previously two
   # sibling `expected_output` keys, so YAML kept only the last: every ETF run
   # was asked for "management guidance and promises" and an "execution track
@@ -353,9 +278,12 @@ sentiment:
     remark that they are missing — for an ETF that is normal, not a gap.
 
 market:
-  stock: >-
-    Comprehensive market analysis for {symbol}: index trend, sector rotation,
-    volatility regime, and how they affect {symbol}.
+  stock: |
+    Write a focused market-backdrop analysis for {symbol}:
+    1. Broad equity trend — S&P 500 trajectory, rate sensitivity, and equity risk appetite.
+    2. Sector rotation & flows — whether institutional capital is moving into or out of {symbol}'s sector and why.
+    3. Volatility regime — VIX level/trend, return dispersion, and what that implies for multiple expansion or compression.
+    4. Net market verdict — state clearly whether the current market regime is a tailwind, neutral, or headwind for {symbol}, and what catalyst would flip it.
   etf: |
     Market analysis for the ETF {symbol}: index trend, sector rotation and the
     volatility regime, read through what this fund actually holds.
@@ -367,9 +295,12 @@ market:
     headwind for this specific mandate, and what would flip it.
 
 industry:
-  stock: >-
-    Comprehensive industry analysis for {symbol}: growth, competitive landscape,
-    regulation, disruption.
+  stock: |
+    Write a structural industry analysis for {symbol} (leave named peer valuation multiples to the competitor stage):
+    1. Secular demand & TAM — core growth drivers, penetration stage, and cyclicality.
+    2. Value-chain structure & pricing power — buyer/supplier leverage, switching costs, and unit-economics stability.
+    3. Disruption & regulation — technological shifts (including AI adoption where relevant) and policy/compliance forces reshaping the profit pool.
+    4. Structural attractiveness verdict — whether this industry structure supports durable excess returns for {symbol} over the next 3-5 years.
   etf: >-
     Analyze ETF {symbol} portfolio: top holdings, sector/geography breakdown,
     concentration risk (Herfindahl over top-10 weights), factor tilts, mandate
@@ -446,41 +377,30 @@ recommendation:
        reason, written the way you would explain it out loud.
     5. What would change your mind (upside and downside scenarios).
     6. Key risks (max 3, stated as business risks not beta values).
-    7. Suggested target price and time horizon, with brief rationale.
-       {valuation_multiples_data} gives the multiples this company actually
-       trades at. Quote those figures and no others — never supply a P/E,
-       EV/EBITDA, PEG or cash-flow yield from memory.
-       {forecast_data} is this run's explicit three-year forecast and the value
-       that falls out of it. That value is your starting point. Adopt it, or
-       name the single assumption you disagree with — revenue growth, operating
-       margin, capital intensity or the exit multiple — and say what you change
-       it to and what the target becomes. A target that is not traceable to
-       that forecast, or to a stated change in one of its assumptions, must not
-       be published at all.
-       Anchor the target to your OWN valuation work first: {valuation_model_data}
-       gives this run's discounted-cash-flow range. State where your target sits
-       within that range. If it falls outside the range, you must name the
-       specific assumption that bridges the gap — normalising capital spending,
-       a re-rating to a stated multiple, a recovery in cash conversion — or move
-       the target inside it. Publishing a target above your own bull case with
-       no stated reason is not acceptable.
-       Then sanity-check against the street consensus in {analyst_data}
-       (low/mean/high targets) and explicitly state whether you are above,
-       below, or in line with consensus and why. Consensus is a cross-check,
-       not the anchor: do not simply restate the mean.
-    8. Stop-loss, risk level and confidence — each justified in the reasoning,
-       never left as a bare number:
-       - Stop-loss: derive it from something stated. A level below a named
-         support or 52-week low, or a stated percentage below the entry price
-         reflecting this company's volatility. Say which.
-       - Risk level: must agree with the risk analysis. If that work describes
-         high volatility, a large drawdown or a negative Sharpe ratio, a
-         'Medium' label contradicts it — either justify the label against those
-         figures or change it.
-       - Confidence: state what would raise or lower it. A bare percentage is
-         not a view. Lower confidence belongs with a thesis resting on
-         unproven monetization; higher with one resting on demonstrated,
-         recurring results.
+    7. Suggested target price and time horizon, with clear valuation anchoring:
+       - Valuation multiples: {valuation_multiples_data} gives the multiples this
+         company actually trades at; quote those figures rather than guessing from memory.
+       - Primary anchor (DCF): {valuation_model_data} gives this run's unlevered
+         FCF discounted-cash-flow range (Bear / Base / Bull). Set your target
+         equal to the Base case — or explicitly adopt Bear or Bull with a concrete
+         rationale tied to execution risk or capital intensity. Only step outside
+         the Bear–Bull range if you state the exact bridging assumption.
+       - Secondary cross-check (3Y EV/EBIT forecast): {forecast_data} gives an
+         exit-multiple value. Compare your target against it; if they differ by
+         more than 10%, add one sentence explaining why (e.g., discounting
+         capex-heavy near-term cash flows vs. capitalising terminal EBIT).
+       - Street consensus sanity-check: compare your target against {analyst_data}
+         (low/mean/high) and state plainly why your view sits above, in line with,
+         or below consensus.
+    8. Stop-loss, risk level and confidence — each justified cleanly:
+       - Stop-loss & structured basis: derive `stop_loss` from a named support,
+         52-week low, or explicit volatility percentage below last close, and
+         populate the structured `stop_loss_basis` field concisely (e.g., "15%
+         volatility band below last close"); leave both null if no technical/risk
+         stop applies.
+       - Risk level: must agree with the risk analysis (high volatility, steep
+         drawdown, or negative Sharpe requires justifying 'High' vs 'Medium').
+       - Confidence: state what evidence would raise or lower it.
 
     Write in plain, direct prose. Do not lead with ratios or indicator values.
     A smart reader who knows nothing about this stock should finish your memo
@@ -499,10 +419,13 @@ recommendation:
       income-generating holding thanks to steady cash flow and dividends, but
       not a strong growth bet right now."
 
-    Analyses to draw from:
+    <analyses_summary>
     {analyses_summary}
+    </analyses_summary>
 
+    <prior_calls>
     {historical_context}
+    </prior_calls>
   etf: |
     Write a clear investment recommendation memo for {symbol}, an ETF. Your
     memo must follow this structure:
@@ -543,10 +466,13 @@ recommendation:
     no ratios, no DCF or positioning talk. This is read first, above the
     charts, so it must stand on its own.
 
-    Analyses to draw from:
+    <analyses_summary>
     {analyses_summary}
+    </analyses_summary>
 
+    <prior_calls>
     {historical_context}
+    </prior_calls>
   expected_output: >-
     Investment recommendation: type, target price, stop-loss, time horizon,
     confidence, summary (two plain-English sentences), reasoning, risks,
@@ -597,12 +523,16 @@ report:
        naming both figures side by side (e.g. 'our $X compares with the
        Street's $Y because ...'). A rating that matches consensus with no
        stated variant gives the reader nothing they could not get for free.
-    8. '## Market Timing Note' — ONLY if technical analysis appears in the source
-       material: one short paragraph, clearly framed as short-term context with limited
-       weight for a long-term investor. Omit the section entirely otherwise.
+    8. '## Market Timing Note' — ONLY if brief technical context appears in the
+       source material AND the depth guidance below does not replace it with
+       '## Technical & Trading Context': one short paragraph framed as
+       short-term context. Omit otherwise.
+
+    {depth_guidance}
 
     Connective-tissue rules (this is what makes it ONE document, not sections):
-    - Use ONLY the section headings listed above and NO OTHERS. No '###' sub-headings
+    - Use ONLY the section headings listed above (plus any additional sections
+      permitted by the depth guidance) and NO OTHERS. No '###' sub-headings
       anywhere; for sub-points use a bold lead-in phrase ('**Margins.** Operating
       margin expanded to…'), never a heading. No numbered sub-sections (no '4.1').
     - Do NOT create a section per specialist ('Fundamental Analyst View', 'Risk
@@ -623,8 +553,9 @@ report:
     Your final answer must be ONLY the narrative document itself, starting
     directly with '## Investment Thesis'. No preamble, no completion summary.
 
-    Source material:
+    <analyses_summary>
     {analyses_summary}
+    </analyses_summary>
   etf: |
     Write the final research narrative for {symbol}, an ETF — ONE coherent
     argument, not a collection of section summaries. This is the main body of a
@@ -658,8 +589,11 @@ report:
     absence — those concepts simply do not apply to a fund, and mentioning them
     reads as though the analysis was written for the wrong instrument.
 
+    {depth_guidance}
+
     Connective-tissue rules (this is what makes it ONE document, not sections):
-    - Use ONLY the section headings listed above and NO OTHERS. No '###'
+    - Use ONLY the section headings listed above (plus any additional sections
+      permitted by the depth guidance) and NO OTHERS. No '###'
       sub-headings anywhere; for sub-points use a bold lead-in phrase
       ('**Concentration.** The top ten holdings are…'), never a heading.
     - Do NOT create a section per specialist and do NOT add an
@@ -677,11 +611,67 @@ report:
     Your final answer must be ONLY the narrative document itself, starting
     directly with '## Investment Thesis'. No preamble, no completion summary.
 
-    Source material:
+    <analyses_summary>
     {analyses_summary}
+    </analyses_summary>
   expected_output: >-
     The markdown research narrative document itself, starting with
     '## Investment Thesis' — never a summary of actions taken.
+
+report_review:
+  description: |
+    Perform a rigorous pre-publication quality, formatting, and completeness
+    audit on the draft equity research report for {symbol} ({asset_type}) below.
+
+    Check every dimension systematically against the authoritative inputs:
+    1. Numerical & valuation consistency:
+       - Share price and close date match {snapshot_data}.
+       - Rating, price target (or "no published price target"), and target basis
+         match {decision_data}.
+       - Any DCF / forecast valuation figures match {valuation_model_data} and
+         {forecast_data}, with zero contradictions between prose and numbers.
+       - Historical FY figures/margins match {fy_financial_facts_data}.
+       - Short interest, analyst mix, consensus target, and put/call ratio
+         match {positioning_data}.
+       - Peer multiples match {peer_metrics_data}.
+    2. Markdown table integrity:
+       - Every Markdown table has matching column counts per row and a valid
+         header separator row (no stray `|`, malformed dividers, or unaligned rows).
+       - Peer comparison tables must NOT contain empty cells or `—` gaps: drop
+         any column missing for a listed peer and cover one-off figures in prose.
+    3. Structural completeness:
+       - Opens directly with `## Investment Thesis`, contains no `###` sub-headings,
+         no Appendix/Charts/Supporting Data/Data Sources & Gaps sections, and no
+         abruptly truncated sentences or unclosed tables.
+    4. Prose hygiene:
+       - Zero tool names, JSON/snake_case keys, HTTP codes, pipeline/cache/error
+         remarks, or inline bracketed/parenthetical citation tags.
+
+    Token-conserving output rules:
+    - If there are NO material defects, return `passed: true`, empty
+      `issues_found` and `fixes_applied`, and `revised_report: null`.
+    - If ANY defect exists, set `passed: false`, list each concrete problem in
+      `issues_found`, list every repair made in `fixes_applied`, and place the
+      COMPLETE repaired Markdown report in `revised_report` (preserving intact
+      sections verbatim while fixing all defective numbers, tables, or prose).
+
+    <authoritative_inputs>
+    Snapshot: {snapshot_data}
+    Decision: {decision_data}
+    Historical FY facts: {fy_financial_facts_data}
+    Positioning: {positioning_data}
+    Valuation model: {valuation_model_data}
+    Forecast: {forecast_data}
+    Peer metrics: {peer_metrics_data}
+    </authoritative_inputs>
+
+    <draft_report>
+    {draft_report}
+    </draft_report>
+  expected_output: >-
+    JSON object matching ReportReviewResult: passed (bool), issues_found (list
+    of str), fixes_applied (list of str), and revised_report (null when
+    passed is true, or the complete corrected markdown document when false).
 
 # Standalone: turns an *existing* recommendation file into the two-sentence
 # Overview summary with one LLM call, so reports produced before the summary

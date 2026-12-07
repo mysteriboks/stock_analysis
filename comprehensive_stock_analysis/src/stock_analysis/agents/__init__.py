@@ -8,6 +8,7 @@ from .industry_analyst_agent import IndustryAnalystAgent
 from .investment_advisor_agent import InvestmentAdvisorAgent
 from .market_analyst_agent import MarketAnalystAgent
 from .report_generator_agent import ReportGeneratorAgent
+from .report_reviewer_agent import ReportReviewerAgent
 from .risk_analyst_agent import RiskAnalystAgent
 from .sentiment_analyst_agent import SentimentAnalystAgent
 from .technical_analyst_agent import TechnicalAnalystAgent
@@ -24,4 +25,5 @@ __all__ = [
     "EconomicAnalystAgent",
     "InvestmentAdvisorAgent",
     "ReportGeneratorAgent",
+    "ReportReviewerAgent",
 ]

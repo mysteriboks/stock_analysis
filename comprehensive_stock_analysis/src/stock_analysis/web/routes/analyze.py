@@ -1,12 +1,12 @@
 """Run-submission and job-status endpoints."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 
 from ...config.settings import settings
-from ..jobs import manager
+from ..jobs import estimate_duration_seconds, manager
 from ..schemas import AnalyzeRequest, AnalyzeResponse, JobState, QueueResponse
 
 router = APIRouter(prefix="/api", tags=["analyze"])
@@ -28,9 +28,30 @@ def _hours_since_last_run(symbol: str) -> Optional[float]:
         stamp = _analyzed_at(symbol, status)
         if not stamp:
             return None
-        return (datetime.now() - datetime.fromisoformat(stamp)).total_seconds() / 3600
+        parsed = datetime.fromisoformat(stamp)
+        now = (
+            datetime.now(timezone.utc) if parsed.tzinfo is not None else datetime.now()
+        )
+        return (now - parsed).total_seconds() / 3600
     except Exception:  # a freshness check must never block a run
         return None
+
+
+def _last_run_is_resumable(symbol: str) -> bool:
+    """True when the prior run failed, was aborted, or finished incomplete."""
+    try:
+        from .. import _paths
+        from ..reports_index import _read_json
+
+        status = _read_json(_paths.status_path(symbol)) or {}
+        state = status.get("status")
+        if state in ("failed", "aborted"):
+            return True
+        if state == "completed" and bool(status.get("degradations")):
+            return True
+    except Exception:
+        return False
+    return False
 
 
 @router.post("/analyze", response_model=AnalyzeResponse, status_code=202)
@@ -49,16 +70,40 @@ def submit_analysis(req: AnalyzeRequest) -> AnalyzeResponse:
                 detail=f"{req.symbol} was analyzed {age:.1f} hours ago.",
             )
 
+    cat_models = (
+        {
+            cat: ov.model_dump(exclude_none=True)
+            for cat, ov in req.category_models.items()
+        }
+        if req.category_models
+        else None
+    )
+    effective_resume = req.resume or (
+        req.use_cache and not req.force and _last_run_is_resumable(req.symbol)
+    )
     job = manager.submit(
         req.symbol,
         req.depth,
         req.asset_type,
         req.use_cache,
-        resume=req.resume,
+        resume=effective_resume,
         llm_provider=req.llm_provider,
         model=req.model,
+        category_models=cat_models,
     )
     return AnalyzeResponse(job_id=job.id, state=job.state)
+
+
+@router.get("/analyze/estimates")
+def analysis_estimates() -> dict:
+    """Indicative overall runtime (seconds) per depth tier."""
+    estimates = {}
+    sources = {}
+    for depth in ("quick", "standard", "deep"):
+        sec, src = estimate_duration_seconds(depth)
+        estimates[depth] = sec
+        sources[depth] = src
+    return {"estimates": estimates, "sources": sources}
 
 
 @router.get("/jobs", response_model=QueueResponse)

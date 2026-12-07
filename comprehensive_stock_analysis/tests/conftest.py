@@ -44,12 +44,15 @@ def _isolate_runtime_state(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def _reset_llm_budget():
-    """Budget state must not leak between tests."""
+    """Budget and provider breaker state must not leak between tests."""
     from src.stock_analysis import llm_budget
+    from src.stock_analysis.tools.providers import ROUTER
 
     llm_budget.reset()
+    ROUTER.reset_breakers()
     yield
     llm_budget.reset()
+    ROUTER.reset_breakers()
 
 
 @pytest.fixture(autouse=True)

@@ -294,6 +294,25 @@ class ReportModel:
         return None
 
     @property
+    def matched_dcf_scenario(self) -> Optional[Tuple[str, float]]:
+        """Scenario ``(name, value)`` when target equals Bear/Base/Bull DCF (0.5%)."""
+        t = self.target
+        if not t:
+            return None
+        for s in self.scenarios:
+            val = _num(s.get("intrinsic_per_share"))
+            name = str(s.get("scenario") or "").strip()
+            if name and val is not None and abs(t - val) / t < 0.005:
+                return (name, val)
+        return None
+
+    @property
+    def target_matches_base_dcf(self) -> bool:
+        """True when the published target equals the base-case DCF (within 0.5%)."""
+        m = self.matched_dcf_scenario
+        return m is not None and m[0].lower() == "base"
+
+    @property
     def crosscheck_value(self) -> Optional[float]:
         """The exit-multiple value derived from the explicit forecast.
 
@@ -338,8 +357,18 @@ class ReportModel:
         if t is None:
             return ""
         base = self._base_case_value
-        if base is not None and abs(t - base) / t < 0.005:
-            line = f"Target ${t:,.2f} = base-case DCF (${base:,.2f}, weight 1.0)."
+        matched = self.matched_dcf_scenario
+        if matched is not None:
+            name, val = matched
+            label = name.lower()
+            extra = (
+                f"; base case ${base:,.2f}"
+                if (label != "base" and base is not None)
+                else ""
+            )
+            line = (
+                f"Target ${t:,.2f} = {label}-case DCF (${val:,.2f}, weight 1.0{extra})."
+            )
         else:
             line = (
                 f"Target ${t:,.2f} differs from the base-case DCF "
@@ -501,6 +530,221 @@ class ReportModel:
             if value and (not cutoff or value >= cutoff):
                 out.append((label, value))
         return out
+
+    @property
+    def valuation_method_note(self) -> str:
+        """Base-scenario methodology note reconciled with scenario discount rates."""
+        if not self.scenarios:
+            return ""
+        base_s = next(
+            (s for s in self.scenarios if str(s.get("scenario", "")).lower() == "base"),
+            self.scenarios[0],
+        )
+        method = str(base_s.get("method") or "").strip()
+        if not method:
+            return ""
+        distinct_waccs = {
+            s.get("discount_pct")
+            for s in self.scenarios
+            if s.get("discount_pct") is not None
+        }
+        if len(distinct_waccs) > 1 and base_s.get("discount_pct") is not None:
+            method = re.sub(
+                r",?\s*WACC\s+[0-9.]+%",
+                f"; base WACC {float(base_s['discount_pct']):.2f}% "
+                "(scenario discount rates shown in table above)",
+                method,
+            )
+        return method
+
+    @staticmethod
+    def _fmt_billions(v: Any, absolute: bool = False) -> str:
+        n = _num(v)
+        if n is None:
+            return "—"
+        if absolute:
+            n = abs(n)
+        return f"${n / 1000:,.1f}B"
+
+    @staticmethod
+    def _fmt_pct(v: Any, plus: bool = False) -> str:
+        n = _num(v)
+        if n is None:
+            return "—"
+        return f"{n:+.1f}%" if plus else f"{n:.1f}%"
+
+    def _sorted_financial_years(
+        self,
+    ) -> Tuple[List[str], Dict[str, Any], Dict[str, Any]]:
+        fin = self.chart.get("financials") or {}
+        inc = fin.get("annual_income") or {}
+        cf = fin.get("cash_flow") or {}
+        years = sorted(set(inc.keys()) | set(cf.keys()))
+        return years, inc, cf
+
+    def financial_summary_table(self) -> Tuple[List[str], List[List[str]]]:
+        """Annual income statement and cash-flow figures as (headers, rows)."""
+        years, inc, cf = self._sorted_financial_years()
+        if not years:
+            return [], []
+        headers = [
+            "FY",
+            "Rev ($B)",
+            "YoY",
+            "Gross Mgn",
+            "Op Inc ($B)",
+            "Op Mgn",
+            "Op CF ($B)",
+            "CapEx ($B)",
+            "FCF ($B)",
+        ]
+        rows: List[List[str]] = []
+        for y in years:
+            i_row = inc.get(y) or {}
+            c_row = cf.get(y) or {}
+            rev = _num(i_row.get("revenue_m"))
+            gp = _num(i_row.get("gross_profit_m"))
+            op_inc = _num(i_row.get("operating_income_m"))
+            gm = (gp / rev * 100.0) if (rev and gp is not None) else None
+            om = (op_inc / rev * 100.0) if (rev and op_inc is not None) else None
+            rows.append(
+                [
+                    f"FY{y[:4]}",
+                    self._fmt_billions(rev),
+                    self._fmt_pct(i_row.get("revenue_yoy_pct"), plus=True),
+                    self._fmt_pct(gm),
+                    self._fmt_billions(op_inc),
+                    self._fmt_pct(om),
+                    self._fmt_billions(c_row.get("operating_cf_m")),
+                    self._fmt_billions(c_row.get("capex_m"), absolute=True),
+                    self._fmt_billions(c_row.get("free_cash_flow_m")),
+                ]
+            )
+        return headers, rows
+
+    def capital_return_table(self) -> Tuple[List[str], List[List[str]]]:
+        """Cash generation, reinvestment, buybacks, and dividends as (headers, rows)."""
+        years, _, cf = self._sorted_financial_years()
+        cf_years = [y for y in years if isinstance(cf.get(y), dict) and cf[y]]
+        if not cf_years:
+            return [], []
+        headers = [
+            "FY",
+            "Op CF ($B)",
+            "CapEx ($B)",
+            "FCF ($B)",
+            "Buybacks ($B)",
+            "Dividends ($B)",
+        ]
+        rows = [
+            [
+                f"FY{y[:4]}",
+                self._fmt_billions(cf[y].get("operating_cf_m")),
+                self._fmt_billions(cf[y].get("capex_m"), absolute=True),
+                self._fmt_billions(cf[y].get("free_cash_flow_m")),
+                self._fmt_billions(
+                    (
+                        cf[y].get("buybacks_m")
+                        if cf[y].get("buybacks_m") is not None
+                        else 0.0
+                    ),
+                    absolute=True,
+                ),
+                self._fmt_billions(
+                    (
+                        cf[y].get("dividends_paid_m")
+                        if cf[y].get("dividends_paid_m") is not None
+                        else 0.0
+                    ),
+                    absolute=True,
+                ),
+            ]
+            for y in cf_years
+        ]
+        return headers, rows
+
+    def positioning_catalysts_table(self) -> Tuple[List[str], List[List[str]]]:
+        """Analyst consensus, options/short positioning, and upcoming catalysts."""
+        rows: List[List[str]] = []
+        analyst = self.chart.get("analyst") or {}
+        rc = analyst.get("rating_counts") or {}
+        if rc:
+            total = sum(
+                int(rc.get(k) or 0)
+                for k in ("strong_buy", "buy", "hold", "sell", "strong_sell")
+            )
+            if total > 0:
+                rows.append(
+                    [
+                        "Analyst ratings",
+                        f"{total} total — {rc.get('strong_buy', 0)} Strong Buy, "
+                        f"{rc.get('buy', 0)} Buy, {rc.get('hold', 0)} Hold, "
+                        f"{rc.get('sell', 0)} Sell, "
+                        f"{rc.get('strong_sell', 0)} Strong Sell",
+                    ]
+                )
+        pt = analyst.get("price_targets") or {}
+        if _num(pt.get("mean")) is not None:
+            lo = _num(pt.get("low"))
+            med = _num(pt.get("median"))
+            hi = _num(pt.get("high"))
+            up = _num(pt.get("implied_upside_pct"))
+            bits = [f"Mean ${float(pt['mean']):,.2f}"]
+            if med is not None:
+                bits.append(f"median ${med:,.2f}")
+            if lo is not None and hi is not None:
+                bits.append(f"range ${lo:,.2f}–${hi:,.2f}")
+            if up is not None:
+                bits.append(f"({up:+.1f}% vs last close)")
+            rows.append(["Street price targets", ", ".join(bits)])
+
+        sent = self.chart.get("sentiment_snapshot") or {}
+        if _num(sent.get("put_call_oi_ratio")) is not None:
+            rows.append(
+                ["Options put/call OI", f"{float(sent['put_call_oi_ratio']):.2f}"]
+            )
+        if _num(sent.get("short_pct_of_float")) is not None:
+            rows.append(
+                [
+                    "Short interest (% float)",
+                    f"{float(sent['short_pct_of_float']):.2f}%",
+                ]
+            )
+
+        eps_est = _num((self.chart.get("catalysts") or {}).get("earnings_eps_estimate"))
+        for label, value in self.catalysts():
+            if label == "Next earnings" and eps_est is not None:
+                value = f"{value} (est. EPS ${eps_est:.2f})"
+            rows.append([label, value])
+        return (["Metric", "Value"], rows) if rows else ([], [])
+
+    def dcf_sensitivity_table(self) -> Tuple[List[str], List[List[str]]]:
+        """WACC x terminal/growth sensitivity matrix as (headers, rows)."""
+        sens = self.chart.get("dcf_sensitivity") or {}
+        discounts = sens.get("discount_rates") or []
+        growths = sens.get("growth_rates") or []
+        values = sens.get("values") or []
+        if not discounts or not growths or not values:
+            return [], []
+        base = sens.get("base") or {}
+        base_d = base.get("discount_pct")
+        base_g = base.get("growth_pct")
+        headers = ["WACC \\ Growth"] + [
+            f"{g:.1f}%{' (base)' if g == base_g else ''}" for g in growths
+        ]
+        rows: List[List[str]] = []
+        for d, row_vals in zip(discounts, values):
+            cells = [f"{d:.2f}%{' (base)' if d == base_d else ''}"]
+            for g, val in zip(growths, row_vals):
+                n = _num(val)
+                if n is None:
+                    cells.append("—")
+                elif d == base_d and g == base_g:
+                    cells.append(f"${n:,.2f} (base)")
+                else:
+                    cells.append(f"${n:,.2f}")
+            rows.append(cells)
+        return headers, rows
 
     def is_renderable(self) -> bool:
         """Enough to produce a document at all."""

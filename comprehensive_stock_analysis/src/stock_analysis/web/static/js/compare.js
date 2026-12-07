@@ -1,13 +1,22 @@
 // Compare page: pick up to 4 symbols (analyzed or not), see price performance
 // and key metrics side by side. Metrics are fetched live — no prior analysis
 // required, though an already-analyzed symbol's row links to its full report.
-import { $, el, fetchJSON, fmtNum, fmtMoney, makeSortable } from "./util.js";
+import { $, el, fetchJSON, fmtNum, fmtMoney, makeSortable, navigate } from "./util.js";
 import { renderPriceChart } from "./priceChart.js";
 import { periodSelector, symbolChipInput } from "./chartControls.js";
+import { mountEmptyState } from "./ui.js";
 
 let symbols = [];
 let period = "1y";
 let chartInstance = null;
+
+export function openCompareWith(symbol) {
+  const sym = (symbol || "").trim().toUpperCase();
+  if (sym && !symbols.includes(sym) && symbols.length < 4) {
+    symbols = [...symbols, sym];
+  }
+  navigate("#/compare");
+}
 
 export async function loadCompare() {
   const host = $("#compare-input-host");
@@ -27,6 +36,11 @@ async function refresh() {
   if (!symbols.length) {
     results.innerHTML = "";
     if (chartInstance) { try { chartInstance.destroy(); } catch (_) { /* noop */ } chartInstance = null; }
+    mountEmptyState(empty, {
+      icon: "ic-compare",
+      title: "Compare up to 4 symbols",
+      subtitle: "Add tickers above (e.g. AAPL, MSFT, NVDA) to compare indexed performance and fundamentals.",
+    });
     empty.classList.remove("hidden");
     return;
   }

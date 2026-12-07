@@ -1,6 +1,6 @@
-// Router + shell chrome (theme toggle, mobile drawer, refresh) — no build step.
-import { $, $$ } from "./util.js";
-import { initAnalyzeForm, refreshSymbol } from "./analyze.js";
+// Router + shell chrome (theme toggle, mobile drawer, job pill, palette) — no build step.
+import { $, $$, el, navigate } from "./util.js";
+import { initAnalyzeForm, refreshSymbol, cancelJob } from "./analyze.js";
 import { renderReport, downloadReportPdf } from "./dashboard.js";
 import { loadHistory } from "./history.js";
 import { loadScorecard } from "./scorecard.js";
@@ -10,6 +10,7 @@ import { loadCompare } from "./compare.js";
 import { loadAlerts } from "./alerts.js";
 import { loadAutomation } from "./automation.js";
 import { initSettings } from "./settings.js";
+import { initCommandPalette } from "./commandPalette.js";
 
 const VIEWS = {
   new: "view-new", report: "view-report", history: "view-history",
@@ -41,12 +42,22 @@ function route() {
 }
 
 /* ── Theme ──────────────────────────────────────────────────────────────── */
+export function syncReportFrameTheme() {
+  const frame = $("#report-frame");
+  if (!frame) return;
+  const active = document.documentElement.getAttribute("data-theme") || "light";
+  try {
+    frame.contentDocument?.documentElement?.setAttribute("data-theme", active);
+  } catch (_) { /* sandbox/cross-origin guard */ }
+}
+
 function syncThemeUI() {
   const dark = document.documentElement.getAttribute("data-theme") === "dark";
   $(".ic-sun")?.classList.toggle("hidden", dark);
   $(".ic-moon")?.classList.toggle("hidden", !dark);
   const lbl = $(".tt-label");
   if (lbl) lbl.textContent = dark ? "Light mode" : "Dark mode";
+  syncReportFrameTheme();
 }
 function toggleTheme() {
   const dark = document.documentElement.getAttribute("data-theme") === "dark";
@@ -66,6 +77,7 @@ function initChrome() {
       $("#tab-full").classList.toggle("hidden", t.dataset.tab !== "full");
     })
   );
+  $("#report-frame")?.addEventListener("load", syncReportFrameTheme);
   $("#theme-toggle")?.addEventListener("click", toggleTheme);
   $("#sb-burger")?.addEventListener("click", () => $("#app").classList.toggle("sb-open"));
   $("#report-refresh")?.addEventListener("click", (e) => {
@@ -77,6 +89,60 @@ function initChrome() {
     if (symbol) downloadReportPdf(symbol);
   });
   syncThemeUI();
+  initJobPill();
+  initCommandPalette({
+    onToggleTheme: toggleTheme,
+    onRefreshReport: (sym) => refreshSymbol(sym, $("#report-refresh")?.dataset.asset || "auto"),
+  });
+}
+
+function initJobPill() {
+  const pill = $("#job-pill");
+  const mobilePill = $("#job-pill-mobile");
+  window.addEventListener("jobchange", (e) => {
+    const { activeJob, queueCount } = e.detail || {};
+    if (!activeJob) {
+      pill?.classList.add("hidden");
+      mobilePill?.classList.add("hidden");
+      if (pill) pill.innerHTML = "";
+      if (mobilePill) mobilePill.innerHTML = "";
+      return;
+    }
+    const pct = Math.max(4, Math.round((activeJob.progress || 0) * 100));
+    const stage = activeJob.state === "queued" && activeJob.queue_position > 0
+      ? `Queued (${activeJob.queue_position} ahead)`
+      : (activeJob.stage || activeJob.state || "Running");
+
+    if (pill) {
+      pill.innerHTML = "";
+      const cancelBtn = el("button", {
+        type: "button",
+        class: "job-pill-cancel",
+        title: `Cancel ${activeJob.symbol}`,
+        onclick: (ev) => { ev.stopPropagation(); cancelJob(activeJob.id); },
+      }, "×");
+      pill.append(
+        el("div", { class: "job-pill-top" },
+          el("span", { class: "job-pill-dot" }),
+          el("span", { class: "job-pill-sym" }, activeJob.symbol),
+          queueCount > 0 ? el("span", { class: "job-pill-q" }, `+${queueCount}`) : null,
+          cancelBtn),
+        el("div", { class: "job-pill-stage" }, `${stage} · ${pct}%`),
+        el("div", { class: "job-pill-track" },
+          el("div", { class: "job-pill-bar", style: `width:${pct}%` })));
+      pill.onclick = () => navigate("#/new");
+      pill.classList.remove("hidden");
+    }
+
+    if (mobilePill) {
+      mobilePill.innerHTML = "";
+      mobilePill.append(
+        el("span", { class: "job-pill-dot" }),
+        document.createTextNode(`${activeJob.symbol} ${pct}%`));
+      mobilePill.onclick = () => navigate("#/new");
+      mobilePill.classList.remove("hidden");
+    }
+  });
 }
 
 window.addEventListener("hashchange", route);

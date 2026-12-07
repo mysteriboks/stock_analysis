@@ -10,6 +10,7 @@
 // beside it. Cancellation happens only when the user clicks Cancel.
 import { $, $$, fetchJSON, fmtNum, navigate } from "./util.js";
 import { getLLMSelection } from "./settings.js";
+import { confirmModal, toast } from "./ui.js";
 
 let polling = null;
 // Jobs submitted in this session, in submission order: id → {symbol, state}.
@@ -18,6 +19,36 @@ const watched = new Map();
 let lastSubmittedId = null;
 // The job currently rendered in the progress card (what Cancel targets).
 let displayId = null;
+// Cached indicative durations per depth from GET /api/analyze/estimates.
+let depthEstimates = { estimates: {}, sources: {} };
+
+export function fmtDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem ? `${m}m ${rem}s` : `${m}m`;
+}
+
+function updateDepthEstimate() {
+  const el = $("#depth-estimate");
+  const depth = $("#depth")?.value || "standard";
+  if (!el) return;
+  const sec = depthEstimates.estimates?.[depth];
+  if (!sec) {
+    el.textContent = "";
+    return;
+  }
+  const src = depthEstimates.sources?.[depth] === "history" ? " (typical)" : " (est.)";
+  el.textContent = `Est. ~${fmtDuration(sec)}${src}`;
+}
+
+async function loadDepthEstimates() {
+  try {
+    depthEstimates = await fetchJSON("/api/analyze/estimates");
+    updateDepthEstimate();
+  } catch (_) { /* best-effort */ }
+}
 
 export function initAnalyzeForm() {
   const form = $("#analyze-form");
@@ -31,7 +62,39 @@ export function initAnalyzeForm() {
       use_cache: $("#use_cache").checked,
     });
   });
+  $("#depth")?.addEventListener("change", updateDepthEstimate);
   $("#cancel-btn").addEventListener("click", onCancel);
+  loadDepthEstimates();
+  syncJobsOnBoot();
+}
+
+async function syncJobsOnBoot() {
+  try {
+    const q = await fetchJSON("/api/jobs");
+    const live = (q.items || []).filter((j) => !TERMINAL.includes(j.state));
+    if (!live.length) return;
+    for (const j of live) watched.set(j.id, { symbol: j.symbol, state: j.state });
+    if (!lastSubmittedId) lastSubmittedId = live[live.length - 1].id;
+    ensurePolling();
+    tick();
+  } catch (_) { /* noop */ }
+}
+
+export async function cancelJob(jobId) {
+  const id = jobId || displayId;
+  if (!id) return;
+  try {
+    await fetchJSON(`/api/jobs/${id}/cancel`, { method: "POST" });
+    toast("Cancellation requested", { tone: "info" });
+  } catch (_) { /* 409 if already finished */ }
+}
+
+function emitJobChange(activeJob) {
+  const liveCount = [...watched.values()].filter((j) => !TERMINAL.includes(j.state)).length;
+  const detail = activeJob && !TERMINAL.includes(activeJob.state)
+    ? { activeJob, queueCount: Math.max(0, liveCount - 1) }
+    : { activeJob: null, queueCount: 0 };
+  window.dispatchEvent(new CustomEvent("jobchange", { detail }));
 }
 
 // Re-run an existing report with fresh data (used by History + Report refresh).
@@ -43,7 +106,7 @@ export function refreshSymbol(symbol, assetType, resume = false) {
   // let the view switch before showing progress
   setTimeout(() => startAnalysis({
     symbol, depth: "standard", asset_type: assetType || "auto",
-    use_cache: false, resume,
+    use_cache: Boolean(resume), resume: Boolean(resume),
   }), 60);
 }
 
@@ -54,6 +117,7 @@ export async function startAnalysis(payload) {
   btn.disabled = true;
   $("#progress-card").classList.remove("hidden");
   $("#progress-error").classList.add("hidden");
+  $("#resume-btn")?.classList.add("hidden");
   $("#progress-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
   try {
     const { job_id } = await fetchJSON("/api/analyze", {
@@ -73,12 +137,19 @@ export async function startAnalysis(payload) {
     // decide, rather than either refusing outright or silently spending.
     if (err.status === 409) {
       $("#progress-card").classList.add("hidden");
-      if (window.confirm(`${err.message}\n\nRe-run anyway?`)) {
+      const rerun = await confirmModal({
+        title: `${payload.symbol} was analyzed recently`,
+        body: err.message,
+        confirmLabel: "Re-run anyway",
+        cancelLabel: "Open existing report",
+      });
+      if (rerun) {
         return startAnalysis({ ...payload, force: true });
       }
       navigate(`#/report/${payload.symbol}`);
       return;
     }
+    toast(err.message, { tone: "error" });
     showError(err.message);
   } finally {
     // Re-enabled straight away: more runs may be queued while one is active.
@@ -169,6 +240,7 @@ async function tick() {
   }));
 
   renderQueue();
+  emitJobChange(job);
 
   if (TERMINAL.includes(job.state)) {
     $("#cancel-btn").classList.add("hidden");
@@ -177,6 +249,7 @@ async function tick() {
     // otherwise an earlier job finishing would yank them off a live run.
     if (job.state === "completed" && job.id === lastSubmittedId) {
       $("#progress-bar").style.width = "100%";
+      toast(`${job.symbol} analysis complete`, { tone: "success" });
       navigate(`#/report/${job.symbol}`);
     } else if (job.state === "aborted" && job.id === lastSubmittedId) {
       $("#progress-stage").textContent = "Aborted";
@@ -186,7 +259,10 @@ async function tick() {
     }
     // Drop finished jobs once nothing live remains, so the strip clears.
     const anyLive = [...watched.values()].some((j) => !TERMINAL.includes(j.state));
-    if (!anyLive) { stopPolling(); }
+    if (!anyLive) {
+      stopPolling();
+      emitJobChange(null);
+    }
   }
 }
 
@@ -199,6 +275,17 @@ function renderCard(job) {
   $("#progress-stage").textContent = job.state === "queued" && job.queue_position > 0
     ? `Queued — ${job.queue_position} ahead`
     : (job.stage || job.state);
+  const elElapsed = $("#progress-elapsed");
+  const elEst = $("#progress-est");
+  if (elElapsed) elElapsed.textContent = fmtDuration(job.elapsed_seconds);
+  if (elEst) {
+    elEst.textContent = job.estimated_seconds ? ` / ~${fmtDuration(job.estimated_seconds)}` : "";
+  }
+  const timings = job.phase_timings || {};
+  $$("#stepper .step-time").forEach((el) => {
+    const t = timings[el.dataset.phase];
+    el.textContent = t != null ? fmtDuration(t) : "";
+  });
   $("#progress-tokens").textContent = fmtNum((job.token_usage || {}).total_tokens || 0, 0);
   $("#progress-calls").textContent = job.llm_calls || 0;
   setStepper(job.progress || 0, job.state);
@@ -212,13 +299,28 @@ function renderCard(job) {
   }
 
   const cancel = $("#cancel-btn");
+  const resumeBtn = $("#resume-btn");
   if (TERMINAL.includes(job.state)) {
     cancel.classList.add("hidden");
+    if (resumeBtn) {
+      const canResume = job.state === "failed" || job.state === "aborted";
+      resumeBtn.classList.toggle("hidden", !canResume);
+      if (canResume) {
+        resumeBtn.onclick = () => startAnalysis({
+          symbol: job.symbol,
+          depth: job.depth || "standard",
+          asset_type: job.asset_type || "auto",
+          use_cache: true,
+          resume: true,
+        });
+      }
+    }
   } else {
     cancel.classList.remove("hidden");
     cancel.disabled = false;
     // Name the target so Cancel can't be mistaken for "cancel everything".
     cancel.title = `Cancel the ${job.symbol} analysis`;
+    resumeBtn?.classList.add("hidden");
   }
 }
 

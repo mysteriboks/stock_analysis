@@ -1,10 +1,15 @@
 """Portfolio analysis, holdings ledger (transactions -> FIFO positions), and
 live-priced position enrichment."""
 
+import hashlib
+import json
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, HTTPException
 
+from ...tools.cache import get_cached, set_cached
 from ...tools.portfolio_tools import PortfolioAnalysisTool
 from .. import db
 from ..schemas import (
@@ -16,9 +21,11 @@ from ..schemas import (
     TransactionItem,
 )
 
+_logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["portfolio"])
 
 _tool = PortfolioAnalysisTool()
+_PORTFOLIO_HISTORY_TTL = 900  # 15 min
 
 
 @router.post("/portfolio/analyze")
@@ -120,22 +127,26 @@ def portfolio_dashboard(benchmark: str = "SPY") -> Dict[str, Any]:
         "value_series": [],
         "benchmark_symbol": benchmark,
         "benchmark_comparison": None,
+        "unpriced_symbols": [],
     }
     if not open_positions:
         return empty
 
     symbols = list(open_positions.keys())
     quotes: Dict[str, Any] = ROUTER.get_batch_quotes(symbols)
-    for s in symbols:
-        if s not in quotes:
-            q = ROUTER.get_quote(s)
-            if q:
-                quotes[s] = q
+    missing = [s for s in symbols if s not in quotes]
+    if missing:
+        with ThreadPoolExecutor(max_workers=min(8, len(missing))) as ex:
+            for s, q in zip(missing, ex.map(ROUTER.get_quote, missing)):
+                if q:
+                    quotes[s] = q
 
     enriched = []
     total_value = 0.0
     total_cost = 0.0
+    quoted_cost_basis = 0.0
     total_realized = 0.0
+    unpriced_symbols: List[str] = []
     for s, p in open_positions.items():
         q = quotes.get(s) or {}
         price = q.get("price")
@@ -143,7 +154,11 @@ def portfolio_dashboard(benchmark: str = "SPY") -> Dict[str, Any]:
         unrealized = (
             (market_value - p["cost_basis_total"]) if market_value is not None else None
         )
-        total_value += market_value or 0.0
+        if market_value is not None:
+            total_value += market_value
+            quoted_cost_basis += p["cost_basis_total"]
+        else:
+            unpriced_symbols.append(s)
         total_cost += p["cost_basis_total"]
         total_realized += p["realized_pnl"]
         enriched.append(
@@ -173,41 +188,78 @@ def portfolio_dashboard(benchmark: str = "SPY") -> Dict[str, Any]:
 
     value_series_data: List[Dict[str, Any]] = []
     benchmark_comparison = None
-    try:
-        import pandas as pd
-        import yfinance as yf
+    tx_sig = hashlib.sha256(
+        json.dumps(
+            [
+                (
+                    t["symbol"],
+                    t["side"],
+                    t["qty"],
+                    t["price"],
+                    t.get("fees") or 0,
+                    t["date"],
+                )
+                for t in txs
+                if t["symbol"] in open_positions
+            ],
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+    hist_cache_key = json.dumps(
+        {"symbols": sorted(symbols), "benchmark": benchmark, "tx_sig": tx_sig},
+        sort_keys=True,
+    )
+    cached_hist = get_cached("portfolio_history", hist_cache_key)
+    if isinstance(cached_hist, dict):
+        value_series_data = cached_hist.get("value_series") or []
+        benchmark_comparison = cached_hist.get("benchmark_comparison")
+    else:
+        try:
+            import pandas as pd
+            import yfinance as yf
 
-        earliest = min(t["date"] for t in txs if t["symbol"] in open_positions)
-        hist_symbols = symbols + [benchmark]
-        raw = yf.download(
-            hist_symbols, start=earliest, progress=False, auto_adjust=True
-        )["Close"]
-        if isinstance(raw, pd.Series):
-            raw = raw.to_frame(hist_symbols[0])
-        value_series = build_value_series(
-            txs, raw[[c for c in symbols if c in raw.columns]]
-        )
-        value_series_data = [
-            {"date": d.strftime("%Y-%m-%d"), "value": round(float(v), 2)}
-            for d, v in value_series.items()
-        ]
-        if benchmark in raw.columns and not value_series.empty:
-            benchmark_comparison = (
-                compute_benchmark_comparison(value_series, raw[benchmark].dropna())
-                or None
+            earliest = min(t["date"] for t in txs if t["symbol"] in open_positions)
+            hist_symbols = symbols + [benchmark]
+            raw = yf.download(
+                hist_symbols, start=earliest, progress=False, auto_adjust=True
+            )["Close"]
+            if isinstance(raw, pd.Series):
+                raw = raw.to_frame(hist_symbols[0])
+            value_series = build_value_series(
+                txs, raw[[c for c in symbols if c in raw.columns]]
             )
-    except Exception:
-        pass  # history/benchmark are best-effort; positions above still return
+            value_series_data = [
+                {"date": d.strftime("%Y-%m-%d"), "value": round(float(v), 2)}
+                for d, v in value_series.items()
+            ]
+            if benchmark in raw.columns and not value_series.empty:
+                benchmark_comparison = (
+                    compute_benchmark_comparison(value_series, raw[benchmark].dropna())
+                    or None
+                )
+            if value_series_data or benchmark_comparison is not None:
+                set_cached(
+                    "portfolio_history",
+                    hist_cache_key,
+                    {
+                        "value_series": value_series_data,
+                        "benchmark_comparison": benchmark_comparison,
+                    },
+                    _PORTFOLIO_HISTORY_TTL,
+                )
+        except Exception as exc:
+            _logger.warning("portfolio historical benchmark fetch failed: %s", exc)
 
     return {
         "positions": enriched,
         "total_market_value": round(total_value, 2),
         "total_cost_basis": round(total_cost, 2),
         "total_unrealized_pnl": (
-            round(total_value - total_cost, 2) if total_value else None
+            round(total_value - quoted_cost_basis, 2) if quoted_cost_basis > 0 else None
         ),
         "total_realized_pnl": round(total_realized, 2),
         "value_series": value_series_data,
         "benchmark_symbol": benchmark,
         "benchmark_comparison": benchmark_comparison,
+        "unpriced_symbols": sorted(unpriced_symbols),
     }

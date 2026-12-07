@@ -16,54 +16,117 @@
   <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
+  <!-- Shared SVG icon sprite -->
+  <svg class="hidden" aria-hidden="true">
+    <defs>
+      <symbol id="ic-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-6"/>
+      </symbol>
+      <symbol id="ic-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+      </symbol>
+      <symbol id="ic-trophy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 21h8M12 17v4M17 4h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-3M7 4H4a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h3"/><rect x="7" y="2" width="10" height="12" rx="1"/>
+      </symbol>
+      <symbol id="ic-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>
+      </symbol>
+      <symbol id="ic-briefcase" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
+      </symbol>
+      <symbol id="ic-compare" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 3v18h18"/><path d="M7 16l4-6 4 3 4-8"/>
+      </symbol>
+      <symbol id="ic-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+      </symbol>
+      <symbol id="ic-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+      </symbol>
+      <symbol id="ic-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 6 4.6a1.65 1.65 0 0 0 1.51-1H8a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09A1.65 1.65 0 0 0 19.4 15z"/>
+      </symbol>
+      <symbol id="ic-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>
+      </symbol>
+      <symbol id="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+      </symbol>
+      <symbol id="ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+      </symbol>
+      <symbol id="ic-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/>
+      </symbol>
+      <symbol id="ic-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </symbol>
+      <symbol id="ic-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+      </symbol>
+      <symbol id="ic-pdf" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+      </symbol>
+      <symbol id="ic-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 18l-6-6 6-6"/>
+      </symbol>
+    </defs>
+  </svg>
+
   <div class="app" id="app">
     <aside class="sidebar">
       <div class="sb-brand">
         <span class="sb-mark">◆</span>
         <span class="sb-name">Equity Lens</span>
       </div>
+      <button id="cmd-trigger" class="sb-search" type="button" title="Quick search &amp; commands (Ctrl+K)">
+        <svg><use href="#ic-search"></use></svg>
+        <span class="sb-search-txt">Jump or analyze…</span>
+        <kbd class="kbd">Ctrl K</kbd>
+      </button>
       <nav class="sb-nav">
         <a href="#/new" data-nav="new" class="sb-link">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-6"/></svg>
+          <svg><use href="#ic-chart"></use></svg>
           New Analysis
         </a>
         <a href="#/history" data-nav="history" class="sb-link">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <svg><use href="#ic-clock"></use></svg>
           History
         </a>
         <a href="#/scorecard" data-nav="scorecard" class="sb-link">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M17 4h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-3M7 4H4a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h3"/><rect x="7" y="2" width="10" height="12" rx="1"/></svg>
+          <svg><use href="#ic-trophy"></use></svg>
           Scorecard
         </a>
         <a href="#/watchlist" data-nav="watchlist" class="sb-link">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2a9 9 0 1 0 6.32 15.43"/><path d="M22 12A9 9 0 0 0 13 3v9z"/></svg>
+          <svg><use href="#ic-eye"></use></svg>
           Watchlist
         </a>
         <a href="#/portfolio" data-nav="portfolio" class="sb-link">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+          <svg><use href="#ic-briefcase"></use></svg>
           Portfolio
         </a>
         <a href="#/compare" data-nav="compare" class="sb-link">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16l4-6 4 3 4-8"/></svg>
+          <svg><use href="#ic-compare"></use></svg>
           Compare
         </a>
         <a href="#/alerts" data-nav="alerts" class="sb-link">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <svg><use href="#ic-bell"></use></svg>
           Alerts
         </a>
         <a href="#/automation" data-nav="automation" class="sb-link">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <svg><use href="#ic-bolt"></use></svg>
           Automation
         </a>
         <a href="#/settings" data-nav="settings" class="sb-link">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 6 4.6a1.65 1.65 0 0 0 1.51-1H8a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 15 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09A1.65 1.65 0 0 0 19.4 15z"/></svg>
+          <svg><use href="#ic-gear"></use></svg>
           Settings
         </a>
       </nav>
       <div class="sb-spacer"></div>
+      <div id="job-pill" class="job-pill hidden" role="status" aria-live="polite"></div>
       <button id="theme-toggle" class="sb-toggle" type="button">
-        <svg class="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-        <svg class="ic-moon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="ic-sun"><use href="#ic-sun"></use></svg>
+        <svg class="ic-moon hidden"><use href="#ic-moon"></use></svg>
         <span class="tt-label">Dark mode</span>
       </button>
       <div class="sb-foot">Equity Lens · local single-user</div>
@@ -75,6 +138,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
         <span class="sb-name">Equity Lens</span>
+        <div id="job-pill-mobile" class="job-pill-mobile hidden"></div>
+        <button id="cmd-trigger-mobile" class="icon-btn topbar-search" type="button" aria-label="Search">
+          <svg><use href="#ic-search"></use></svg>
+        </button>
       </header>
 
       <main class="content">
@@ -99,6 +166,7 @@
                   <option value="standard" selected>Standard — + risk, sentiment, ownership</option>
                   <option value="deep">Deep — all specialists</option>
                 </select>
+                <span id="depth-estimate" class="depth-estimate"></span>
               </div>
               <div class="field">
                 <label for="asset_type">Asset</label>
@@ -118,21 +186,23 @@
               <span id="progress-symbol" class="progress-symbol"></span>
               <span id="progress-name" class="progress-name"></span>
               <span id="progress-stage" class="progress-stage"></span>
+              <button id="resume-btn" type="button" class="btn btn-sm btn-primary hidden">Resume</button>
               <button id="cancel-btn" type="button" class="btn btn-sm btn-danger btn-cancel hidden">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                <svg><use href="#ic-close"></use></svg>
                 Cancel
               </button>
             </div>
             <div class="stepper" id="stepper">
-              <div class="step" data-step="0"><div class="bar"></div>Data collection</div>
-              <div class="step" data-step="1"><div class="bar"></div>Specialist analysis</div>
-              <div class="step" data-step="2"><div class="bar"></div>Synthesis</div>
-              <div class="step" data-step="3"><div class="bar"></div>Report</div>
+              <div class="step" data-step="0"><div class="bar"></div><div class="step-row"><span>Data collection</span><span class="step-time num" data-phase="data"></span></div></div>
+              <div class="step" data-step="1"><div class="bar"></div><div class="step-row"><span>Specialist analysis</span><span class="step-time num" data-phase="specialists"></span></div></div>
+              <div class="step" data-step="2"><div class="bar"></div><div class="step-row"><span>Synthesis</span><span class="step-time num" data-phase="synthesis"></span></div></div>
+              <div class="step" data-step="3"><div class="bar"></div><div class="step-row"><span>Report</span><span class="step-time num" data-phase="report"></span></div></div>
             </div>
             <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
             <div id="progress-activity" class="activity-line hidden"><span class="dot"></span><span class="txt"></span></div>
             <div class="progress-meta">
               <span class="chip"><b id="progress-pct">0%</b> complete</span>
+              <span class="chip"><b id="progress-elapsed" class="num">0s</b><span id="progress-est" class="muted"></span></span>
               <span class="chip"><b id="progress-tokens" class="num">0</b> tokens</span>
               <span class="chip"><b id="progress-calls" class="num">0</b> LLM calls</span>
             </div>
@@ -151,6 +221,10 @@
           </div>
           <div class="card settings-card">
             <form id="settings-form" class="settings-form" autocomplete="off">
+              <div class="settings-section-head">
+                <h2>Global default override</h2>
+                <p>Applies to all tasks unless overridden below.</p>
+              </div>
               <div class="field">
                 <label for="settings-llm-provider">LLM provider</label>
                 <select id="settings-llm-provider" name="llm_provider">
@@ -162,6 +236,11 @@
                 <input id="settings-llm-model" name="model" list="settings-llm-models" type="text" placeholder="Configured default" />
                 <datalist id="settings-llm-models"></datalist>
               </div>
+              <div class="settings-divider settings-section-head">
+                <h2>Models by task</h2>
+                <p>Optional per-stage overrides (leave blank to inherit the global selection or configured defaults).</p>
+              </div>
+              <div id="settings-category-grid" class="settings-category-grid"></div>
               <div class="settings-actions">
                 <button type="submit" class="btn btn-primary">Save settings</button>
                 <button id="settings-reset" type="button" class="btn btn-secondary">Use configured defaults</button>
@@ -175,7 +254,7 @@
         <section id="view-report" class="view">
           <div class="report-head">
             <button class="icon-btn" data-back aria-label="Back to history">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+              <svg><use href="#ic-back"></use></svg>
             </button>
             <div class="report-id">
               <span class="sym" id="report-title"></span>
@@ -183,11 +262,11 @@
             </div>
             <button id="report-pdf" class="btn btn-secondary btn-sm" type="button"
                     title="Open the full report, appendices included, and save it as a PDF">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+              <svg><use href="#ic-pdf"></use></svg>
               Download PDF
             </button>
             <button id="report-refresh" class="btn btn-secondary btn-sm" type="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+              <svg><use href="#ic-refresh"></use></svg>
               Refresh
             </button>
             <div class="tabs">
@@ -212,8 +291,8 @@
               <h1 class="page-title">Past analyses</h1>
               <p class="page-sub">Every analysis you've run. Click a card to open it, or refresh to re-run.</p>
             </div>
-            <div style="display:flex;gap:10px">
-              <select id="history-sort" class="filter-input" style="width:auto">
+            <div class="toolbar">
+              <select id="history-sort" class="filter-input filter-select">
                 <option value="newest" selected>Newest first</option>
                 <option value="oldest">Oldest first</option>
                 <option value="symbol">Symbol A–Z</option>
@@ -222,6 +301,7 @@
               <input id="history-filter" type="search" placeholder="Filter by symbol or sector…" class="filter-input" />
             </div>
           </div>
+          <div id="history-verdict-chips" class="filter-chips"></div>
           <div id="history-grid" class="history-grid"></div>
           <div id="history-empty" class="empty-state hidden">No analyses yet. Run one to get started.</div>
         </section>
@@ -246,9 +326,9 @@
               <h1 class="page-title">Watchlist</h1>
               <p class="page-sub">Symbols you're tracking. Analyze one at a time or all at once.</p>
             </div>
-            <div style="display:flex;gap:10px">
+            <div class="page-actions">
               <button id="watchlist-refresh-prices" type="button" class="btn btn-secondary" title="Requires Polygon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+                <svg><use href="#ic-refresh"></use></svg>
                 Refresh prices
               </button>
               <button id="watchlist-analyze-all" type="button" class="btn btn-primary">Analyze all</button>
@@ -267,8 +347,10 @@
               <button id="watchlist-add-btn" type="submit" class="btn btn-secondary">Add</button>
             </form>
           </div>
-          <input id="watchlist-filter" type="search" placeholder="Filter by symbol…" class="filter-input" style="margin:18px 0 0" />
-          <div class="card table-card" style="margin-top:12px">
+          <div class="toolbar toolbar-spaced">
+            <input id="watchlist-filter" type="search" placeholder="Filter by symbol…" class="filter-input" />
+          </div>
+          <div class="card table-card">
             <table class="wl-table">
               <thead>
                 <tr>
@@ -290,7 +372,7 @@
               <p class="page-sub">Positions derived from your transaction history, live-priced, compared against a benchmark.</p>
             </div>
             <button id="portfolio-refresh" type="button" class="btn btn-secondary">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+              <svg><use href="#ic-refresh"></use></svg>
               Refresh
             </button>
           </div>
@@ -298,7 +380,7 @@
           <div id="portfolio-dashboard"></div>
           <div id="portfolio-empty" class="empty-state hidden">No open positions yet. Add a transaction below to get started.</div>
 
-          <div class="panel" style="margin-top:24px">
+          <div class="panel section-gap">
             <div class="panel-head"><h3>Add transaction</h3></div>
             <form id="tx-form" class="automation-form" autocomplete="off">
               <div class="field field-symbol">
@@ -336,7 +418,7 @@
             </form>
           </div>
 
-          <div class="panel" style="margin-top:18px">
+          <div class="panel section-gap-sm">
             <div class="panel-head"><h3>Import from CSV</h3></div>
             <p class="panel-sub">Paste a broker export with columns for date, symbol, side, quantity, price, and fees.</p>
             <form id="tx-import-form" class="tx-import-form" autocomplete="off">
@@ -348,7 +430,7 @@
             </form>
           </div>
 
-          <div class="card table-card" style="margin-top:18px">
+          <div class="card table-card section-gap-sm">
             <table class="peers">
               <thead><tr><th>Date</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Fees</th><th></th></tr></thead>
               <tbody id="tx-body"></tbody>
@@ -368,7 +450,7 @@
           <div class="panel">
             <div id="compare-input-host"></div>
           </div>
-          <div id="compare-results" style="margin-top:18px"></div>
+          <div id="compare-results" class="section-gap-sm"></div>
           <div id="compare-empty" class="empty-state">Add at least one symbol above to start comparing.</div>
         </section>
 
@@ -475,7 +557,7 @@
           </div>
           <div id="schedule-empty" class="empty-state hidden">No schedules yet.</div>
 
-          <div class="panel" style="margin-top:24px">
+          <div class="panel section-gap">
             <div class="panel-head"><h3>Alert rules</h3></div>
             <p class="panel-sub">Price rules are checked every 15 minutes; recommendation/target/stop-loss rules are checked right after each analysis.</p>
             <form id="rule-form" class="automation-form" autocomplete="off">
@@ -509,6 +591,8 @@
       </main>
     </div>
   </div>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
 
   <script type="module" src="/static/js/app.js"></script>
 </body>

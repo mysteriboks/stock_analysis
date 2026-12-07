@@ -66,9 +66,13 @@ def _memory_set(key: str, payload: str, ttl: int) -> None:
 
 # Housekeeping bounds for the on-disk tier — entries delete themselves on
 # access when expired, but symbols analysed once and never re-requested would
-# otherwise linger forever. A one-time sweep on first use keeps the dir bounded.
+# otherwise linger forever. Sweep on first use and periodically thereafter.
 _MAX_DISK_CACHE_FILES = 512
 _DISK_SWEEP_MAX_AGE = 7 * 86400  # hard age cap regardless of per-entry TTL
+_DISK_SWEEP_INTERVAL = 3600.0
+_disk_sweep_lock = threading.Lock()
+_disk_io_lock = threading.Lock()
+_last_disk_sweep: float = 0.0
 
 
 def _sweep_disk_cache(d: str) -> None:
@@ -102,7 +106,7 @@ def _sweep_disk_cache(d: str) -> None:
 
 def _disk_dir() -> Optional[str]:
     """Cache directory under the data dir, created and swept on first use."""
-    global _disk_dir_cached
+    global _disk_dir_cached, _last_disk_sweep
     if _disk_dir_cached is None:
         try:
             from ..config.settings import settings
@@ -110,11 +114,26 @@ def _disk_dir() -> Optional[str]:
             d = os.path.join(settings.data_output_dir, ".tool_cache")
             os.makedirs(d, exist_ok=True)
             _sweep_disk_cache(d)
+            _last_disk_sweep = time.monotonic()
             _disk_dir_cached = d
         except Exception as exc:
             _logger.debug("Disk cache unavailable: %s", exc)
             _disk_dir_cached = ""
     return _disk_dir_cached or None
+
+
+def _maybe_periodic_sweep(d: str) -> None:
+    global _last_disk_sweep
+    now = time.monotonic()
+    if now - _last_disk_sweep < _DISK_SWEEP_INTERVAL:
+        return
+    if _disk_sweep_lock.acquire(blocking=False):
+        try:
+            if time.monotonic() - _last_disk_sweep >= _DISK_SWEEP_INTERVAL:
+                _sweep_disk_cache(d)
+                _last_disk_sweep = time.monotonic()
+        finally:
+            _disk_sweep_lock.release()
 
 
 def reset_disk_dir() -> None:
@@ -136,31 +155,40 @@ def _disk_get(cache_key: str) -> Optional[str]:
     path = _disk_path(cache_key)
     if not path:
         return None
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            entry = json.load(f)
-        if time.time() > entry["expires"]:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+    with _disk_io_lock:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                entry = json.load(f)
+            if time.time() > entry["expires"]:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+                return None
+            return entry["payload"]
+        except (OSError, ValueError, KeyError):
             return None
-        return entry["payload"]
-    except (OSError, ValueError, KeyError):
-        return None
 
 
 def _disk_set(cache_key: str, payload: str, ttl: int) -> None:
     path = _disk_path(cache_key)
     if not path:
         return
-    try:
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"expires": time.time() + ttl, "payload": payload}, f)
-        os.replace(tmp, path)  # atomic — never serve a half-written file
-    except OSError as exc:
-        _logger.debug("Disk cache write failed: %s", exc)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with _disk_io_lock:
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"expires": time.time() + ttl, "payload": payload}, f)
+            os.replace(tmp, path)  # atomic — never serve a half-written file
+        except OSError as exc:
+            _logger.debug("Disk cache write failed: %s", exc)
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+            return
+    _maybe_periodic_sweep(os.path.dirname(path))
 
 
 def _get_redis():

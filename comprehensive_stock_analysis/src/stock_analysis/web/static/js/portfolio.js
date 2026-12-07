@@ -1,6 +1,8 @@
 // Portfolio view: transactions ledger, live-priced positions, value/benchmark
 // charts, allocation donut, and an "advisor vs position" panel.
 import { $, el, fetchJSON, fmtNum, fmtMoney, badgeClass, theme, navigate, makeSortable } from "./util.js";
+import { toast, mountEmptyState } from "./ui.js";
+import { openTickerDrawer } from "./drawer.js";
 
 let charts = [];
 let recBySymbol = {};
@@ -34,7 +36,13 @@ async function loadTransactions() {
   try {
     items = await fetchJSON("/api/portfolio/transactions");
   } catch (_) { items = []; }
-  $("#tx-empty").classList.toggle("hidden", items.length > 0);
+  const txEmpty = $("#tx-empty");
+  mountEmptyState(txEmpty, {
+    icon: "ic-briefcase",
+    title: "No transactions recorded yet",
+    subtitle: "Add a buy/sell trade above or paste a CSV broker export to build your ledger.",
+  });
+  txEmpty.classList.toggle("hidden", items.length > 0);
   const thead = $("#tx-body").closest("table").querySelector("thead");
   makeSortable(thead, $("#tx-body"), items.slice().reverse(), txRow, [
     (t) => t.date, (t) => t.symbol, (t) => t.side, (t) => t.qty, (t) => t.price, (t) => t.fees, null,
@@ -44,7 +52,11 @@ async function loadTransactions() {
 function txRow(t) {
   const tr = el("tr", {});
   tr.append(el("td", {}, t.date));
-  tr.append(el("td", {}, el("div", { class: "wl-sym" }, t.symbol)));
+  tr.append(el("td", {}, el("button", {
+    type: "button",
+    class: "ticker-link wl-sym",
+    onclick: () => openTickerDrawer(t.symbol),
+  }, t.symbol)));
   tr.append(el("td", {}, el("span", { class: "rec-badge " + (t.side === "buy" ? "badge-buy" : "badge-sell") }, t.side.toUpperCase())));
   tr.append(el("td", { class: "num" }, fmtNum(t.qty, 4)));
   tr.append(el("td", { class: "num" }, fmtMoney(t.price)));
@@ -71,16 +83,20 @@ async function onAddTransaction(ev) {
     });
     $("#tx-symbol").value = ""; $("#tx-qty").value = ""; $("#tx-price").value = "";
     $("#tx-fees").value = ""; $("#tx-note").value = "";
+    toast(`Recorded ${payload.side} for ${payload.symbol}`, { tone: "success" });
     await Promise.all([loadTransactions(), loadDashboard()]);
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { tone: "error" });
   }
 }
 
 async function onDeleteTransaction(id) {
   try {
     await fetchJSON(`/api/portfolio/transactions/${id}`, { method: "DELETE" });
-  } catch (_) { /* 204 has no body */ }
+    toast("Transaction removed", { tone: "info" });
+  } catch (err) {
+    if (err.status) toast(err.message, { tone: "error" });
+  }
   await Promise.all([loadTransactions(), loadDashboard()]);
 }
 
@@ -117,7 +133,13 @@ async function loadDashboard() {
     return;
   }
 
-  $("#portfolio-empty").classList.toggle("hidden", data.positions.length > 0);
+  const portEmpty = $("#portfolio-empty");
+  mountEmptyState(portEmpty, {
+    icon: "ic-briefcase",
+    title: "No open positions yet",
+    subtitle: "Record your first transaction below to track live valuation, P&L, and benchmark alpha.",
+  });
+  portEmpty.classList.toggle("hidden", data.positions.length > 0);
   host.innerHTML = "";
   if (!data.positions.length) return;
 
@@ -163,7 +185,11 @@ function allocationAndTable(data) {
 
 function positionRow(p) {
   return el("tr", { class: "clickable", onclick: () => navigate(`#/report/${p.symbol}`) },
-    el("td", {}, p.symbol),
+    el("td", {}, el("button", {
+      type: "button",
+      class: "ticker-link",
+      onclick: (e) => { e.stopPropagation(); openTickerDrawer(p.symbol); },
+    }, p.symbol)),
     el("td", {}, fmtNum(p.qty, 4)),
     el("td", {}, fmtMoney(p.avg_cost)),
     el("td", {}, fmtMoney(p.current_price)),

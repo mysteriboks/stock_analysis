@@ -24,19 +24,34 @@ def llm_options() -> Dict[str, Any]:
     default_provider = settings.llm_provider or llm_config.global_defaults.provider
     default_model = settings.llm_model or llm_config.global_defaults.model
     suggestions = {
-        "openai": ["gpt-4o-mini", "gpt-4o", "gpt-5.6-luna", "gpt-5.6-terra"],
+        "openai": [
+            "gpt-6-luna",
+            "gpt-6.1-terra",
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
+        ],
         "anthropic": [
-            "claude-haiku-4-5-20251001",
-            "claude-sonnet-4-6",
-            "claude-opus-4-6",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-opus-5-5",
+            "claude-fable-5-2",
         ],
         "ollama": ["llama3.1", "qwen2.5", "deepseek-r1"],
-        "gemini": ["gemini/gemini-2.5-flash", "gemini/gemini-2.5-pro"],
+        "gemini": [
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-carbon",
+            "gemini-3.8-flash",
+        ],
         "groq": ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"],
         "openrouter": [
+            "openai/gpt-6-luna",
+            "openai/gpt-6.2-sol",
+            "anthropic/claude-sonnet-5-5",
+            "anthropic/claude-haiku-5-5",
+            "google/gemini-4-neon",
+            "google/gemini-4-hydrogen",
             "z-ai/glm-4.5-air:free",
-            "openai/gpt-4o",
-            "anthropic/claude-sonnet-4",
         ],
         "zai": ["glm-4.5-flash", "glm-4.7"],
     }
@@ -46,8 +61,35 @@ def llm_options() -> Dict[str, Any]:
         if provider == default_provider and default_model not in models:
             models.insert(0, default_model)
         providers.append({"id": provider, "label": provider.title(), "models": models})
+    category_meta = [
+        ("extraction", "Extraction", "Data collection & structuring"),
+        (
+            "quantitative",
+            "Quantitative",
+            "Technical, fundamental & risk analysis",
+        ),
+        (
+            "narrative",
+            "Narrative",
+            "Sentiment, market, industry, competitor & macro",
+        ),
+        ("synthesis", "Synthesis", "Investment advisor & report generation"),
+    ]
+    categories = []
+    for cat_id, label, desc in category_meta:
+        cat_cfg = llm_config.categories.get(cat_id) or {}
+        categories.append(
+            {
+                "id": cat_id,
+                "label": label,
+                "description": desc,
+                "default_provider": cat_cfg.get("provider") or default_provider,
+                "default_model": cat_cfg.get("model") or default_model,
+            }
+        )
     return {
         "default_provider": default_provider,
         "default_model": default_model,
         "providers": providers,
+        "categories": categories,
     }

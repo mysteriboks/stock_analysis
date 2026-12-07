@@ -27,7 +27,7 @@ _RETRY = Retry(
     total=2,  # 2 retries (3 attempts) — enough for blips, not slow
     backoff_factor=0.5,  # 0s, 0.5s, 1.0s between attempts
     status_forcelist=(429, 500, 502, 503, 504),
-    allowed_methods=frozenset({"GET", "POST"}),
+    allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}),
     raise_on_status=False,
 )
 

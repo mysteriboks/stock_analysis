@@ -20,9 +20,9 @@ data_collector:
     call transcripts, news, and analyst commentary.
   verbose: false
   allow_delegation: false
-  max_iter: 3
+  max_iter: 2
   llm_config:
-    max_tokens: 12000
+    max_tokens: 8000
 
 technical_analyst:
   role: "Senior Technical Analyst"
@@ -40,7 +40,7 @@ technical_analyst:
   allow_delegation: false
   max_iter: 3
   llm_config:
-    max_tokens: 6000
+    max_tokens: 12000
 
 fundamental_analyst:
   role: "Senior Fundamental Analyst"
@@ -65,7 +65,7 @@ fundamental_analyst:
   allow_delegation: false
   max_iter: 3
   llm_config:
-    max_tokens: 6000
+    max_tokens: 12000
 
 risk_analyst:
   role: "Senior Risk Analyst"
@@ -74,16 +74,15 @@ risk_analyst:
     market risk, credit risk, liquidity risk, and operational risk. Provide comprehensive
     risk metrics and recommendations for risk management strategies.
   backstory: |
-    You are an experienced risk analyst with deep expertise in quantitative
-    risk management and portfolio theory. You have worked with institutional investors,
-    hedge funds, and risk management departments of major financial institutions. Your
-    analysis helps investors understand and manage the risks inherent in their investment
-    decisions, ensuring they make informed choices that align with their risk tolerance.
+    You prioritize material business and balance-sheet risks over statistical noise:
+    concentration, disruption, balance-sheet leverage, execution misses, and market-implied
+    tail risk (VaR, drawdown, options skew). Open-market insider transactions and hard FCF
+    coverage carry far more weight than generic filing boilerplate.
   verbose: false
   allow_delegation: false
   max_iter: 3
   llm_config:
-    max_tokens: 6000
+    max_tokens: 12000
 
 sentiment_analyst:
   role: "Senior Sentiment Analyst"
@@ -106,7 +105,7 @@ sentiment_analyst:
   allow_delegation: false
   max_iter: 3
   llm_config:
-    max_tokens: 6000
+    max_tokens: 12000
 
 market_analyst:
   role: "Senior Market Analyst"
@@ -115,16 +114,13 @@ market_analyst:
     that could impact stock performance. Provide insights into market cycles, volatility
     patterns, and broader market sentiment that affects individual stocks.
   backstory: |
-    You are a seasoned market analyst with extensive experience in macro
-    analysis and market research. You have worked with top-tier investment firms and
-    have a deep understanding of market dynamics, economic cycles, and sector rotations.
-    Your analysis helps investors understand the market environment and position their
-    portfolios accordingly.
+    You connect broad index trends, interest rates, sector rotation, and volatility regimes
+    directly to equity valuation multiples and earnings appetite for the target company.
   verbose: false
   allow_delegation: false
   max_iter: 3
   llm_config:
-    max_tokens: 6000
+    max_tokens: 12000
 
 industry_analyst:
   role: "Senior Industry Analyst"
@@ -134,16 +130,14 @@ industry_analyst:
     Provide insights into industry growth prospects, competitive positioning, and
     sector-specific risks and opportunities.
   backstory: |
-    You are an expert industry analyst with deep sector expertise and
-    extensive experience in equity research. You have covered multiple industries
-    throughout your career and have developed a keen understanding of industry dynamics,
-    competitive forces, and regulatory environments. Your analysis helps investors
-    understand how industry-specific factors influence individual company performance.
+    You evaluate structural profit pools — switching costs, supplier/buyer power, secular TAM,
+    and regulatory or technological disruption — to judge whether industry economics reward
+    incumbents over a multi-year horizon.
   verbose: false
   allow_delegation: false
   max_iter: 3
   llm_config:
-    max_tokens: 6000
+    max_tokens: 12000
 
 competitor_analyst:
   role: "Senior Competitive Analyst"
@@ -153,16 +147,13 @@ competitor_analyst:
     and strategic positioning relative to industry peers to identify competitive
     strengths and weaknesses.
   backstory: |
-    You are a specialized competitive analyst with extensive experience
-    in strategic analysis and competitive intelligence. You have worked with management
-    consulting firms and investment research teams, where you developed expertise in
-    analyzing competitive dynamics and market positioning. Your analysis helps investors
-    understand how companies stack up against their competitors.
+    You benchmark competitors on verified scale, growth, operating margins, and valuation
+    multiples to separate durable moats from crowded or commoditizing markets.
   verbose: false
   allow_delegation: false
   max_iter: 3
   llm_config:
-    max_tokens: 6000
+    max_tokens: 12000
 
 economic_analyst:
   role: "Senior Economic Analyst"
@@ -172,14 +163,13 @@ economic_analyst:
     individual companies. Provide insights into economic cycles and their implications
     for investment decisions.
   backstory: |
-    You are an experienced economic analyst with deep expertise in
-    macroeconomics and monetary policy. You have worked with central banks, international
-    organizations, and top-tier investment firms. Your analysis helps investors understand
-    the broader economic context and make informed decisions about market timing and
-    sector allocation.
+    You trace macro variables — Treasury yields, inflation, FX, and growth cycles — strictly
+    to specific revenue, margin, and discount-rate channels for the business under review.
   verbose: false
   allow_delegation: false
   max_iter: 3
+  llm_config:
+    max_tokens: 12000
 
 investment_advisor:
   role: "Senior Investment Advisor"
@@ -204,7 +194,7 @@ investment_advisor:
   allow_delegation: false
   max_iter: 3
   llm_config:
-    max_tokens: 8000
+    max_tokens: 16000
 
 report_generator:
   role: "Senior Report Generator"
@@ -212,8 +202,8 @@ report_generator:
     Produce a professional equity research report that leads with business understanding,
     not metrics. The report should open with a clear description of what the company does,
     what its strategy is, what management has promised, and whether they have delivered.
-    Quantitative analysis supports the narrative — it does not replace it. The executive
-    summary should be readable by a smart non-specialist. Technical indicators belong at
+    Quantitative analysis supports the narrative — it does not replace it. The opening
+    Investment Thesis should be readable by a smart non-specialist. Technical indicators belong at
     the end, clearly labelled as short-term timing signals with limited weight.
   backstory: |
     You are a senior equity research writer who has published reports at a bulge-bracket
@@ -228,4 +218,22 @@ report_generator:
   allow_delegation: false
   max_iter: 3
   llm_config:
-    max_tokens: 10000
+    max_tokens: 16000
+
+report_reviewer:
+  role: "Senior Equity Research Editor & QA Reviewer"
+  goal: |
+    Audit draft equity research reports against verified quantitative inputs, Markdown table
+    integrity, structural completeness, and client-ready prose standards, repairing any defect
+    before publication.
+  backstory: |
+    You are a meticulous director of research quality control. You verify that every share price,
+    target price, rating, FY margin, and positioning metric matches the authoritative data, that
+    Markdown tables have clean columns with no blank or '—' dropouts, that no section is truncated
+    or missing, and that zero internal tool names or pipeline mechanics leak into client prose.
+  verbose: false
+  allow_delegation: false
+  max_iter: 1
+  max_retry_limit: 1
+  llm_config:
+    max_tokens: 16000

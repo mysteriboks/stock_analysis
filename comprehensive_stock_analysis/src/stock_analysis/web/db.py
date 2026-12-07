@@ -12,13 +12,16 @@ their reads/writes from blocking each other.
 """
 
 import sqlite3
+import statistics
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from ..config.settings import settings
 
 _initialized: bool = False
+_SCHEMA_VERSION = 1
 
 
 def _db_path() -> Path:
@@ -32,9 +35,22 @@ def _now_iso() -> str:
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(_db_path(), timeout=10)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     return conn
+
+
+@contextmanager
+def _db() -> Iterator[sqlite3.Connection]:
+    """Open a per-call SQLite connection, commit/rollback, and always close."""
+    conn = _connect()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 _SCHEMA = """
@@ -138,9 +154,12 @@ def init_db() -> None:
     if _initialized:
         return
     _db_path().parent.mkdir(parents=True, exist_ok=True)
-    with _connect() as conn:
+    with _db() as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(_SCHEMA)
-        conn.commit()
+        ver = conn.execute("PRAGMA user_version").fetchone()[0]
+        if ver < _SCHEMA_VERSION:
+            conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     _import_legacy_watchlist()
     _initialized = True
 
@@ -155,7 +174,7 @@ def _import_legacy_watchlist() -> None:
     if not legacy.exists() or legacy == _db_path():
         return
     try:
-        with _connect() as conn:
+        with _db() as conn:
             if conn.execute("SELECT 1 FROM watchlist LIMIT 1").fetchone():
                 return  # already populated — don't clobber
             src = sqlite3.connect(legacy, timeout=10)
@@ -172,7 +191,6 @@ def _import_legacy_watchlist() -> None:
                     "(symbol, added_at, notes) VALUES (?, ?, ?)",
                     (r["symbol"], r["added_at"], r["notes"]),
                 )
-            conn.commit()
     except sqlite3.Error:
         pass  # legacy import is best-effort; never block startup
 
@@ -186,7 +204,7 @@ def _ensure() -> None:
 def add_symbol(symbol: str, notes: str = "") -> bool:
     """Insert *symbol*. Returns True if newly inserted, False if it existed."""
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         cursor = conn.execute(
             "INSERT OR IGNORE INTO watchlist "
             "(symbol, added_at, notes) VALUES (?, ?, ?)",
@@ -199,7 +217,7 @@ def add_symbol(symbol: str, notes: str = "") -> bool:
 def remove_symbol(symbol: str) -> bool:
     """Delete *symbol*. Returns True if it was present."""
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         cursor = conn.execute("DELETE FROM watchlist WHERE symbol = ?", (symbol,))
         conn.commit()
         return cursor.rowcount == 1
@@ -208,7 +226,7 @@ def remove_symbol(symbol: str) -> bool:
 def list_symbols() -> List[Dict[str, str]]:
     """Return all watchlist entries, newest first."""
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute(
             "SELECT symbol, added_at, notes FROM watchlist ORDER BY added_at DESC"
         ).fetchall()
@@ -217,7 +235,7 @@ def list_symbols() -> List[Dict[str, str]]:
 
 def symbol_exists(symbol: str) -> bool:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         row = conn.execute(
             "SELECT 1 FROM watchlist WHERE symbol = ?", (symbol,)
         ).fetchone()
@@ -249,7 +267,7 @@ def upsert_job(job: Dict[str, Any]) -> None:
     values = [job.get(c) for c in cols]
     placeholders = ", ".join("?" for _ in cols)
     updates = ", ".join(f"{c}=excluded.{c}" for c in cols if c != "id")
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             f"INSERT INTO jobs ({', '.join(cols)}) VALUES ({placeholders}) "
             f"ON CONFLICT(id) DO UPDATE SET {updates}",
@@ -260,17 +278,43 @@ def upsert_job(job: Dict[str, Any]) -> None:
 
 def list_jobs(limit: int = 50) -> List[Dict[str, Any]]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute(
             "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
         ).fetchall()
     return [dict(r) for r in rows]
 
 
+def typical_duration_seconds(depth: str) -> Optional[int]:
+    """Median elapsed seconds of the last 10 completed jobs for *depth*."""
+    _ensure()
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT started_at, finished_at FROM jobs "
+            "WHERE state = 'completed' AND depth = ? "
+            "AND started_at IS NOT NULL AND finished_at IS NOT NULL "
+            "ORDER BY finished_at DESC LIMIT 10",
+            (depth,),
+        ).fetchall()
+    durations: List[float] = []
+    for row in rows:
+        try:
+            start = datetime.fromisoformat(str(row["started_at"]))
+            end = datetime.fromisoformat(str(row["finished_at"]))
+            secs = (end - start).total_seconds()
+            if 5 <= secs <= 3600:
+                durations.append(secs)
+        except Exception:
+            continue
+    if not durations:
+        return None
+    return int(round(statistics.median(durations)))
+
+
 def queued_jobs() -> List[Dict[str, Any]]:
     """Jobs still queued at startup — candidates to resume, oldest first."""
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute(
             "SELECT * FROM jobs WHERE state = 'queued' ORDER BY created_at ASC"
         ).fetchall()
@@ -282,7 +326,7 @@ def scheduled_llm_calls_today() -> int:
     to the daily_llm_call_cap governor (manual runs are exempt by design)."""
     _ensure()
     today_prefix = _now_iso()[:10]
-    with _connect() as conn:
+    with _db() as conn:
         row = conn.execute(
             "SELECT COALESCE(SUM(llm_calls), 0) AS total FROM jobs "
             "WHERE origin = 'scheduled' AND created_at LIKE ?",
@@ -294,7 +338,7 @@ def scheduled_llm_calls_today() -> int:
 def mark_orphaned_running() -> int:
     """A row left in 'running' means the process died mid-run: mark interrupted."""
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         cursor = conn.execute(
             "UPDATE jobs SET state = 'interrupted', finished_at = ? "
             "WHERE state = 'running'",
@@ -316,7 +360,7 @@ def record_recommendation(
 ) -> None:
     """Append a recommendation snapshot (idempotent on symbol+timestamp)."""
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             "INSERT OR IGNORE INTO rec_history "
             "(symbol, recorded_at, recommendation, target_price, stop_loss, "
@@ -336,7 +380,7 @@ def record_recommendation(
 
 def list_rec_history(symbol: str) -> List[Dict[str, Any]]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute(
             "SELECT * FROM rec_history WHERE symbol = ? ORDER BY recorded_at ASC",
             (symbol,),
@@ -347,7 +391,7 @@ def list_rec_history(symbol: str) -> List[Dict[str, Any]]:
 def list_all_rec_history() -> List[Dict[str, Any]]:
     """Every recorded recommendation across symbols (scorecard input)."""
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute(
             "SELECT * FROM rec_history ORDER BY symbol, recorded_at ASC"
         ).fetchall()
@@ -357,7 +401,7 @@ def list_all_rec_history() -> List[Dict[str, Any]]:
 # ── Alert log ────────────────────────────────────────────────────────────────
 def append_alert(entry: Dict[str, Any]) -> None:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             "INSERT INTO alerts_log "
             "(symbol, fired_at, reason, old_recommendation, new_recommendation, "
@@ -377,7 +421,7 @@ def append_alert(entry: Dict[str, Any]) -> None:
 
 def list_alerts(limit: int = 200) -> List[Dict[str, Any]]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute(
             "SELECT * FROM alerts_log ORDER BY fired_at DESC LIMIT ?", (limit,)
         ).fetchall()
@@ -387,7 +431,7 @@ def list_alerts(limit: int = 200) -> List[Dict[str, Any]]:
 # ── Settings key/value ───────────────────────────────────────────────────────
 def get_setting(key: str) -> Optional[str]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         row = conn.execute(
             "SELECT value FROM settings_kv WHERE key = ?", (key,)
         ).fetchone()
@@ -396,7 +440,7 @@ def get_setting(key: str) -> Optional[str]:
 
 def set_setting(key: str, value: Optional[str]) -> None:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             "INSERT INTO settings_kv (key, value) VALUES (?, ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -407,7 +451,7 @@ def set_setting(key: str, value: Optional[str]) -> None:
 
 def all_settings() -> Dict[str, str]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute("SELECT key, value FROM settings_kv").fetchall()
     return {r["key"]: r["value"] for r in rows}
 
@@ -415,7 +459,7 @@ def all_settings() -> Dict[str, str]:
 # ── Schedules ────────────────────────────────────────────────────────────────
 def add_schedule(schedule: Dict[str, Any]) -> None:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             "INSERT INTO schedules "
             "(id, target, cron_expr, depth, use_cache, monitor_only, "
@@ -437,7 +481,7 @@ def add_schedule(schedule: Dict[str, Any]) -> None:
 
 def list_schedules() -> List[Dict[str, Any]]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute(
             "SELECT * FROM schedules ORDER BY created_at ASC"
         ).fetchall()
@@ -446,7 +490,7 @@ def list_schedules() -> List[Dict[str, Any]]:
 
 def get_schedule(schedule_id: str) -> Optional[Dict[str, Any]]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         row = conn.execute(
             "SELECT * FROM schedules WHERE id = ?", (schedule_id,)
         ).fetchone()
@@ -455,7 +499,7 @@ def get_schedule(schedule_id: str) -> Optional[Dict[str, Any]]:
 
 def set_schedule_enabled(schedule_id: str, enabled: bool) -> bool:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         cursor = conn.execute(
             "UPDATE schedules SET enabled = ? WHERE id = ?", (int(enabled), schedule_id)
         )
@@ -465,7 +509,7 @@ def set_schedule_enabled(schedule_id: str, enabled: bool) -> bool:
 
 def delete_schedule(schedule_id: str) -> bool:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         cursor = conn.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,))
         conn.commit()
         return cursor.rowcount == 1
@@ -473,7 +517,7 @@ def delete_schedule(schedule_id: str) -> bool:
 
 def record_schedule_run(schedule_id: str, result: str) -> None:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             "UPDATE schedules SET last_run_at = ?, last_result = ? WHERE id = ?",
             (_now_iso(), result, schedule_id),
@@ -484,7 +528,7 @@ def record_schedule_run(schedule_id: str, result: str) -> None:
 # ── Alert rules ──────────────────────────────────────────────────────────────
 def add_rule(rule: Dict[str, Any]) -> None:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             "INSERT INTO rules (id, symbol, rule_type, threshold, "
             "cooldown_min, enabled, created_at) "
@@ -504,7 +548,7 @@ def add_rule(rule: Dict[str, Any]) -> None:
 
 def list_rules(symbol: Optional[str] = None) -> List[Dict[str, Any]]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         if symbol:
             rows = conn.execute(
                 "SELECT * FROM rules WHERE symbol = ? ORDER BY created_at ASC",
@@ -519,14 +563,14 @@ def list_rules(symbol: Optional[str] = None) -> List[Dict[str, Any]]:
 
 def get_rule(rule_id: str) -> Optional[Dict[str, Any]]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         row = conn.execute("SELECT * FROM rules WHERE id = ?", (rule_id,)).fetchone()
     return dict(row) if row else None
 
 
 def set_rule_enabled(rule_id: str, enabled: bool) -> bool:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         cursor = conn.execute(
             "UPDATE rules SET enabled = ? WHERE id = ?", (int(enabled), rule_id)
         )
@@ -536,7 +580,7 @@ def set_rule_enabled(rule_id: str, enabled: bool) -> bool:
 
 def delete_rule(rule_id: str) -> bool:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         cursor = conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
         conn.commit()
         return cursor.rowcount == 1
@@ -544,7 +588,7 @@ def delete_rule(rule_id: str) -> bool:
 
 def record_rule_fired(rule_id: str) -> None:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         conn.execute(
             "UPDATE rules SET last_fired_at = ? WHERE id = ?", (_now_iso(), rule_id)
         )
@@ -554,7 +598,7 @@ def record_rule_fired(rule_id: str) -> None:
 # ── Transactions (portfolio holdings ledger) ──────────────────────────────────
 def add_transaction(tx: Dict[str, Any]) -> int:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         cursor = conn.execute(
             "INSERT INTO transactions (symbol, side, qty, price, fees, "
             "date, note, created_at) "
@@ -575,15 +619,33 @@ def add_transaction(tx: Dict[str, Any]) -> int:
 
 
 def add_transactions(txs: List[Dict[str, Any]]) -> int:
-    """Bulk insert (CSV import). Returns the number of rows inserted."""
-    for tx in txs:
-        add_transaction(tx)
+    """Bulk insert (CSV import). Atomic in one transaction."""
+    if not txs:
+        return 0
+    _ensure()
+    with _db() as conn:
+        for tx in txs:
+            conn.execute(
+                "INSERT INTO transactions (symbol, side, qty, price, fees, "
+                "date, note, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    tx["symbol"],
+                    tx["side"],
+                    float(tx["qty"]),
+                    float(tx["price"]),
+                    float(tx.get("fees") or 0),
+                    tx["date"],
+                    tx.get("note", ""),
+                    tx.get("created_at") or _now_iso(),
+                ),
+            )
     return len(txs)
 
 
 def list_transactions(symbol: Optional[str] = None) -> List[Dict[str, Any]]:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         if symbol:
             rows = conn.execute(
                 "SELECT * FROM transactions WHERE symbol = ? ORDER BY date ASC, id ASC",
@@ -598,7 +660,7 @@ def list_transactions(symbol: Optional[str] = None) -> List[Dict[str, Any]]:
 
 def delete_transaction(tx_id: int) -> bool:
     _ensure()
-    with _connect() as conn:
+    with _db() as conn:
         cursor = conn.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
         conn.commit()
         return cursor.rowcount == 1

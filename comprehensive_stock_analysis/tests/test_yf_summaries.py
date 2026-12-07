@@ -285,6 +285,30 @@ class TestInvestorFeatureSummarizers:
             ys.fcf_dcf_sensitivity(fcf_m=500.0, shares_m=100.0, growth_pct=-28.0) == {}
         )
 
+    def test_low_wacc_floors_consistently_and_keeps_sensitivity_rows_distinct(self):
+        from src.stock_analysis.tools import yf_summaries as ys
+
+        assert ys.effective_wacc_pct(7.17) == 7.5
+        assert ys.effective_wacc_pct(9.2) == 9.2
+
+        common = dict(
+            fcf_m=11_455.0,
+            shares_m=945.0,
+            net_debt_m=50_200.0,
+            base_wacc_pct=7.17,
+            growth_pct=6.7,
+        )
+        scen = ys.fcf_dcf_scenarios(**common)
+        grid = ys.fcf_dcf_sensitivity(**common)
+        base = next(s for s in scen if s["scenario"] == "Base")
+
+        assert base["discount_pct"] == 7.5
+        assert grid["base"]["discount_pct"] == 7.5
+        assert grid["discount_rates"] == [7.5, 8.5, 9.5]
+        # Rows must be strictly decreasing with higher discount (no duplicates)
+        assert grid["values"][0][0] > grid["values"][1][0] > grid["values"][2][0]
+        assert grid["values"][0][1] == base["intrinsic_per_share"]
+
     def test_catalysts_from_calendar(self):
         import datetime
 

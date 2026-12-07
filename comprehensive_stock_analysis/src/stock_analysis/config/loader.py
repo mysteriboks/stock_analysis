@@ -31,7 +31,7 @@ class AgentConfig(BaseModel):
     inject_date: bool = True
     tools: Optional[List[str]] = None
     # Per-agent LLM overrides (provider, model, temperature, max_tokens,
-    # reasoning, max_reasoning_attempts)
+    # reasoning_effort, reasoning, max_reasoning_attempts)
     llm_config: Optional[Dict[str, Any]] = None
 
 
@@ -42,7 +42,7 @@ class LLMGlobalConfig(BaseModel):
     """Global LLM defaults loaded from llm_config.yaml."""
 
     provider: str = "openai"
-    model: str = "gpt-4o"
+    model: str = "gpt-6-luna"
     # None (not 0.1): this field's own Pydantic default used to fill in 0.1
     # even when llm_config.yaml's global block omitted `temperature` entirely,
     # which is what kept sending an unsupported value to models that only
@@ -52,6 +52,7 @@ class LLMGlobalConfig(BaseModel):
     max_tokens: int = 4000
     timeout: int = 120
     max_retries: int = 3
+    reasoning_effort: Optional[str] = None
 
 
 # Canonical agent → category mapping. Mirrored in llm_config.yaml's
@@ -69,6 +70,7 @@ _DEFAULT_AGENT_CATEGORIES: Dict[str, str] = {
     "economic_analyst": "narrative",
     "investment_advisor": "synthesis",
     "report_generator": "synthesis",
+    "report_reviewer": "synthesis",
 }
 
 
@@ -81,7 +83,7 @@ class LLMConfig(BaseModel):
     # Category tier: named model buckets (e.g. extraction, quantitative,
     # narrative, synthesis) so a whole class of agents can be switched at
     # once. Keys per category: provider, model, temperature, max_tokens,
-    # timeout, max_retries — all optional, unset keys inherit.
+    # timeout, max_retries, reasoning_effort — all optional, unset keys inherit.
     categories: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     # Agent → category mapping. Falls back to _DEFAULT_AGENT_CATEGORIES when
     # the yaml omits it, so old config files keep working.

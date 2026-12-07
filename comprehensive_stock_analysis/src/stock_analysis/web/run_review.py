@@ -98,6 +98,64 @@ def _check_html(symbol: str, issues: List[Dict[str, str]]) -> None:
         )
 
 
+def _check_rendered_artifacts(symbol: str, issues: List[Dict[str, str]]) -> None:
+    """Catch HTML escaping regressions and PDF valuation-footnote contradictions."""
+    html_file = _paths.html_path(symbol)
+    if html_file is not None and html_file.exists():
+        try:
+            html_body = html_file.read_text(encoding="utf-8", errors="ignore")
+            if "&lt;div" in html_body or "&lt;table" in html_body:
+                issues.append(
+                    _issue(
+                        "error",
+                        "html_escaped_markup",
+                        "HTML report contains escaped markup (&lt;div or &lt;table)",
+                    )
+                )
+        except OSError:
+            pass
+
+    try:
+        from ..tools import pdf_report
+        from ..tools.report_model import ReportModel
+
+        model = ReportModel(symbol)
+        if not model.is_renderable():
+            return
+        src = pdf_report.build_typst_source(model, {})
+        if (
+            model.matched_dcf_scenario is not None
+            and "published target does not follow" in src
+        ):
+            issues.append(
+                _issue(
+                    "error",
+                    "pdf_false_target_mismatch",
+                    "PDF says target does not follow DCF even though target "
+                    "matches a modelled DCF scenario",
+                )
+            )
+        distinct_waccs = {
+            s.get("discount_pct")
+            for s in model.scenarios
+            if s.get("discount_pct") is not None
+        }
+        if (
+            len(distinct_waccs) > 1
+            and model.valuation_method_note
+            and "base WACC" not in src
+        ):
+            issues.append(
+                _issue(
+                    "error",
+                    "pdf_wacc_footnote_mismatch",
+                    "PDF appendix WACC footnote does not reconcile with scenario rates",
+                )
+            )
+    except Exception:
+        pass
+
+
 def _check_chart_data(symbol: str, issues: List[Dict[str, str]]) -> None:
     """chart_data.json drives the tile header, the stat rows and the sparkline,
     and is the whole source for the interactive Overview."""
@@ -137,6 +195,7 @@ def _check_chart_data(symbol: str, issues: List[Dict[str, str]]) -> None:
         )
 
     _check_snapshot_math(chart, issues)
+    _check_quantitative_exhibits(chart, issues)
 
     history = chart.get("price_history") or []
     if not history:
@@ -208,6 +267,213 @@ def _check_snapshot_math(chart: Dict[str, Any], issues: List[Dict[str, str]]) ->
                 f"freezes {shares:.1f}M — per-share figures disagree",
             )
         )
+
+
+def _check_quantitative_exhibits(
+    chart: Dict[str, Any], issues: List[Dict[str, str]]
+) -> None:
+    """Catch WACC drift, duplicate DCF rows, runaway capex, and row math errors."""
+    # 1. Cross-exhibit Base WACC alignment
+    wacc_sources: List[Tuple[str, float]] = []
+    scenarios = chart.get("valuation_scenarios") or []
+    base_scen = next(
+        (s for s in scenarios if isinstance(s, dict) and s.get("scenario") == "Base"),
+        None,
+    )
+    if base_scen and _is_number(base_scen.get("discount_pct")):
+        wacc_sources.append(("scenarios Base", float(base_scen["discount_pct"])))
+    sens = chart.get("dcf_sensitivity") or {}
+    sens_base = sens.get("base") or {}
+    if _is_number(sens_base.get("discount_pct")):
+        wacc_sources.append(("sensitivity base", float(sens_base["discount_pct"])))
+    fval = chart.get("forecast_valuation") or {}
+    if _is_number(fval.get("discount_pct")):
+        wacc_sources.append(("exit-multiple", float(fval["discount_pct"])))
+    if len(wacc_sources) >= 2:
+        rates = [r for _, r in wacc_sources]
+        if max(rates) - min(rates) > 0.05:
+            detail = ", ".join(f"{name}={rate:.2f}%" for name, rate in wacc_sources)
+            issues.append(
+                _issue(
+                    "error",
+                    "wacc_exhibit_mismatch",
+                    f"Base WACC disagrees across valuation exhibits ({detail})",
+                )
+            )
+
+    # 2. DCF sensitivity duplicate or non-monotonic rows
+    grid = sens.get("values") or []
+    numeric_rows: List[Tuple[float, ...]] = []
+    for row in grid:
+        if isinstance(row, list) and any(_is_number(v) for v in row):
+            numeric_rows.append(tuple(round(float(v), 2) for v in row if _is_number(v)))
+    if len(numeric_rows) != len(set(numeric_rows)):
+        issues.append(
+            _issue(
+                "error",
+                "dcf_sensitivity_duplicate_rows",
+                "DCF sensitivity table has duplicate rows (clamped discount collision)",
+            )
+        )
+    elif len(grid) >= 2 and all(isinstance(r, list) for r in grid):
+        cols = min(len(r) for r in grid)
+        for c in range(cols):
+            for r_idx in range(len(grid) - 1):
+                hi_wacc_lo = grid[r_idx][c]
+                lo_wacc_hi = grid[r_idx + 1][c]
+                if (
+                    _is_number(hi_wacc_lo)
+                    and _is_number(lo_wacc_hi)
+                    and float(lo_wacc_hi) > float(hi_wacc_lo) + 0.01
+                ):
+                    issues.append(
+                        _issue(
+                            "error",
+                            "dcf_sensitivity_duplicate_rows",
+                            "DCF sensitivity values increase at a higher discount rate",
+                        )
+                    )
+                    break
+
+    # 3. Runaway capital intensity & forecast row arithmetic
+    fc = chart.get("forecast") or {}
+    fc_rows = fc.get("years") or []
+    if len(fc_rows) >= 2:
+        first_cx = fc_rows[0].get("capex_pct_of_revenue")
+        last_cx = fc_rows[-1].get("capex_pct_of_revenue")
+        if (
+            _is_number(first_cx)
+            and _is_number(last_cx)
+            and float(last_cx) > 100.0
+            and float(last_cx) > float(first_cx) + 1.0
+        ):
+            issues.append(
+                _issue(
+                    "error",
+                    "forecast_capex_runaway",
+                    f"Forecast capex intensity expands upward above 100% "
+                    f"({float(first_cx):.1f}% → {float(last_cx):.1f}%)",
+                )
+            )
+    assump = fc.get("assumptions") or {}
+    prev_rev = (
+        float(assump["base_revenue_m"])
+        if _is_number(assump.get("base_revenue_m"))
+        else None
+    )
+    for row in fc_rows:
+        if not isinstance(row, dict):
+            continue
+        rev = row.get("revenue_m")
+        margin = row.get("operating_margin_pct")
+        opinc = row.get("operating_income_m")
+        growth = row.get("revenue_growth_pct")
+        yr = row.get("year", "?")
+        if _is_number(rev) and _is_number(margin) and _is_number(opinc):
+            expected_op = float(rev) * float(margin) / 100.0
+            tol = max(25.0, abs(expected_op) * 0.02)
+            if abs(float(opinc) - expected_op) > tol:
+                issues.append(
+                    _issue(
+                        "error",
+                        "forecast_math_mismatch",
+                        f"Forecast {yr} op income ({float(opinc):.1f}) disagrees "
+                        f"with revenue × margin ({expected_op:.1f})",
+                    )
+                )
+        if prev_rev and prev_rev > 0 and _is_number(rev) and _is_number(growth):
+            expected_g = (float(rev) / prev_rev - 1.0) * 100.0
+            if abs(float(growth) - expected_g) > 0.3:
+                issues.append(
+                    _issue(
+                        "error",
+                        "forecast_math_mismatch",
+                        f"Forecast {yr} revenue growth ({float(growth):.1f}%) "
+                        f"disagrees with revenue trajectory ({expected_g:.1f}%)",
+                    )
+                )
+        if _is_number(rev) and float(rev) > 0:
+            prev_rev = float(rev)
+
+
+_MD_SEP_CELL_RE = re.compile(r"^:?-{2,}:?$")
+_SPARSE_CELL_VALUES = {"", "—", "–", "-", "N/A", "n/a"}
+
+
+def _split_md_row(line: str) -> List[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [c.strip() for c in stripped.split("|")]
+
+
+def _check_markdown_tables(symbol: str, issues: List[Dict[str, str]]) -> None:
+    """Detect broken Markdown table dividers/column counts and sparse '—' columns."""
+    md_path = (
+        Path(settings.report_output_dir)
+        / symbol.upper()
+        / (f"{symbol.upper()}_comprehensive_report.md")
+    )
+    if not md_path.exists():
+        return
+    try:
+        lines = md_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return
+
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
+        if stripped.startswith("|") and stripped.count("|") >= 2:
+            start = i
+            block: List[str] = []
+            while i < len(lines):
+                s = lines[i].strip()
+                if s.startswith("|") and s.count("|") >= 2:
+                    block.append(s)
+                    i += 1
+                else:
+                    break
+            # Check orphan pipe lines immediately preceding/following the block
+            prev_line = lines[start - 1].strip() if start > 0 else ""
+            next_line = lines[i].strip() if i < len(lines) else ""
+            if prev_line == "|" or next_line == "|":
+                issues.append(
+                    _issue(
+                        "error",
+                        "markdown_table_malformed",
+                        "Markdown table has an orphaned '|' divider line",
+                    )
+                )
+            if len(block) >= 2:
+                col_counts = [len(_split_md_row(r)) for r in block]
+                if len(set(col_counts)) > 1:
+                    issues.append(
+                        _issue(
+                            "error",
+                            "markdown_table_malformed",
+                            "Markdown table has inconsistent column counts: "
+                            f"{col_counts}",
+                        )
+                    )
+                sparse = 0
+                for row in block[1:]:
+                    cells = _split_md_row(row)
+                    if all(_MD_SEP_CELL_RE.match(c) for c in cells if c):
+                        continue
+                    sparse += sum(1 for c in cells if c in _SPARSE_CELL_VALUES)
+                if sparse >= 2:
+                    issues.append(
+                        _issue(
+                            "warning",
+                            "markdown_table_sparse_cells",
+                            f"Markdown table contains {sparse} empty/'—' cells",
+                        )
+                    )
+        else:
+            i += 1
 
 
 def _check_target_against_model(
@@ -731,6 +997,8 @@ def review_run(symbol: str, degradations: Optional[List[str]] = None) -> Dict[st
             symbol, _read_json(_paths.recommendation_path(symbol)) or {}, issues
         )
         _check_narrative_consistency(symbol, issues)
+        _check_rendered_artifacts(symbol, issues)
+        _check_markdown_tables(symbol, issues)
         for detail in degradations or []:
             issues.append(_issue("warning", "stage_degraded", detail))
     except Exception as exc:  # pragma: no cover - review must never break a run

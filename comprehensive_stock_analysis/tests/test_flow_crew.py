@@ -787,3 +787,302 @@ class TestPositioningFiguresReachTheNarrative:
         report = config_loader.load_flow_tasks_config()["report"]
         text = report if isinstance(report, str) else str(report)
         assert "{positioning_data}" in text
+
+
+class TestResumeReusesGatheredAndSynthesizedData:
+    """Resume reuses data collection, recommendation, and report when valid."""
+
+    def _flow(self, tmp_path, monkeypatch, resume=True):
+        from src.stock_analysis.crew import flow_crew as fc
+
+        monkeypatch.setattr(fc.settings, "report_output_dir", str(tmp_path))
+        monkeypatch.setattr(fc.settings, "data_cache_ttl", 86400)
+        flow = fc.StockAnalysisFlow(resume=resume)
+        flow.state.symbol = "TEST"
+        flow.state.asset_type = "stock"
+        return flow, fc
+
+    def test_collect_data_reuses_saved_raw_data_and_keeps_structured(
+        self, tmp_path, monkeypatch
+    ):
+        from datetime import datetime
+
+        flow, fc = self._flow(tmp_path, monkeypatch, resume=True)
+        d = tmp_path / "TEST"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "TEST_data.json").write_text(
+            "{" + '"business":"ok",' * 20 + '"x":1}', encoding="utf-8"
+        )
+
+        def _fake_fetch_structured():
+            flow.state.snapshot = {"as_of": datetime.now().isoformat(), "price": 100.0}
+            data = dict(flow.state.data or {})
+            data["structured"] = {"financials": {"rev": 10}}
+            flow.state.data = data
+
+        crew_calls = []
+        monkeypatch.setattr(flow, "_fetch_structured", _fake_fetch_structured)
+        monkeypatch.setattr(
+            fc, "_run_crew", lambda *a, **k: crew_calls.append(1) or "new"
+        )
+
+        flow.collect_data()
+
+        assert crew_calls == []
+        assert "collect_data" in flow.state.resumed_stages
+        assert flow.state.data["structured"] == {"financials": {"rev": 10}}
+        assert '"business":"ok"' in flow.state.data["raw"]
+
+    def test_collect_data_reuses_cache_when_use_data_cache_true(
+        self, tmp_path, monkeypatch
+    ):
+        from datetime import datetime
+
+        flow, fc = self._flow(tmp_path, monkeypatch, resume=False)
+        flow._use_data_cache = True
+        d = tmp_path / "TEST"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "TEST_data.json").write_text(
+            "{" + '"cached_field":"ok",' * 20 + '"x":1}', encoding="utf-8"
+        )
+
+        def _fake_fetch_structured():
+            flow.state.snapshot = {"as_of": datetime.now().isoformat(), "price": 100.0}
+            data = dict(flow.state.data or {})
+            data["structured"] = {"financials": {"rev": 10}}
+            flow.state.data = data
+
+        crew_calls = []
+        monkeypatch.setattr(flow, "_fetch_structured", _fake_fetch_structured)
+        monkeypatch.setattr(flow, "_make_agent", lambda *a, **k: object())
+        monkeypatch.setattr(fc, "Task", lambda **k: k)
+        monkeypatch.setattr(
+            fc, "_run_crew", lambda *a, **k: crew_calls.append(1) or '{"fresh": true}'
+        )
+
+        # With use_data_cache=True, fresh TEST_data.json skips DataCollectorAgent
+        flow.collect_data()
+        assert crew_calls == []
+        assert flow.state.resumed_stages == []
+        assert '"cached_field":"ok"' in flow.state.data["raw"]
+
+        # With use_data_cache=False (Refresh), DataCollectorAgent runs fresh
+        flow._use_data_cache = False
+        flow.collect_data()
+        assert len(crew_calls) == 1
+        assert flow.state.data["raw"] == '{"fresh": true}'
+
+    def test_data_collector_excludes_redundant_heavy_tools(self):
+        from src.stock_analysis.agents.data_collector_agent import DataCollectorAgent
+        from src.stock_analysis.tools.free_data_collection import (
+            ParallelDataCollectionTool,
+            YahooFinanceTool,
+        )
+
+        tools = DataCollectorAgent()._get_tools()
+        assert not any(
+            isinstance(t, (ParallelDataCollectionTool, YahooFinanceTool)) for t in tools
+        )
+
+    def test_synthesize_recommendation_reuses_when_no_upstream_stage_ran(
+        self, tmp_path, monkeypatch
+    ):
+        import json
+
+        flow, fc = self._flow(tmp_path, monkeypatch, resume=True)
+        d = tmp_path / "TEST"
+        d.mkdir(parents=True, exist_ok=True)
+        rec_json = json.dumps({"recommendation": "BUY", "confidence": 0.8})
+        (d / "TEST_investment_recommendation.json").write_text(
+            rec_json, encoding="utf-8"
+        )
+
+        crew_calls = []
+        monkeypatch.setattr(flow, "_make_agent", lambda *a, **k: object())
+        monkeypatch.setattr(
+            fc, "_run_crew", lambda *a, **k: crew_calls.append(1) or rec_json
+        )
+
+        flow.synthesize_recommendation()
+        assert crew_calls == []
+        assert "recommendation" in flow.state.resumed_stages
+        assert (
+            json.loads(flow.state.recommendation["result"])["recommendation"] == "BUY"
+        )
+
+        # If a specialist stage ran fresh, recommendation must re-synthesize.
+        flow2, fc2 = self._flow(tmp_path, monkeypatch, resume=True)
+        flow2._ran_stages.add("ownership")
+        monkeypatch.setattr(flow2, "_make_agent", lambda *a, **k: object())
+        monkeypatch.setattr(fc2, "Task", lambda **k: k)
+        monkeypatch.setattr(
+            fc2,
+            "_run_crew",
+            lambda *a, **k: crew_calls.append(1)
+            or json.dumps({"recommendation": "HOLD"}),
+        )
+        flow2.synthesize_recommendation()
+        assert len(crew_calls) == 1
+        assert "recommendation" in flow2._ran_stages
+
+    def test_generate_report_reuses_valid_narrative_unless_upstream_ran(
+        self, tmp_path, monkeypatch
+    ):
+        flow, fc = self._flow(tmp_path, monkeypatch, resume=True)
+        d = tmp_path / "TEST"
+        d.mkdir(parents=True, exist_ok=True)
+        md = (
+            "## Thesis\nText\n\n## Financials\nMore text\n\n## Valuation\nFinal text "
+            + ("x" * 200)
+        )
+        (d / "TEST_comprehensive_report.md").write_text(md, encoding="utf-8")
+
+        crew_calls = []
+        render_calls = []
+        monkeypatch.setattr(flow, "_make_agent", lambda *a, **k: object())
+        monkeypatch.setattr(fc, "Task", lambda **k: k)
+        monkeypatch.setattr(flow, "_review_and_fix_report", lambda n: n)
+        monkeypatch.setattr(flow, "_render_html", lambda: render_calls.append(1))
+        monkeypatch.setattr(fc, "_run_crew", lambda *a, **k: crew_calls.append(1) or md)
+
+        flow.generate_report()
+        assert crew_calls == []
+        assert len(render_calls) == 1
+        assert "report" in flow.state.resumed_stages
+
+        # If recommendation ran fresh, report narrative must re-run too.
+        flow._ran_stages.add("recommendation")
+        flow.generate_report()
+        assert len(crew_calls) == 1
+        assert len(render_calls) == 2
+
+
+class TestReportSelfReview:
+    """Verify pre-finalization ReportReviewerAgent integration and safety guards."""
+
+    def _flow(self, tmp_path, monkeypatch):
+        from src.stock_analysis.crew import flow_crew as fc
+
+        monkeypatch.setattr(fc.settings, "report_output_dir", str(tmp_path))
+        flow = fc.StockAnalysisFlow()
+        flow.state.symbol = "TEST"
+        flow.state.asset_type = "stock"
+        return flow, fc
+
+    def _draft(self) -> str:
+        return (
+            "## Investment Thesis\nInitial thesis text.\n\n"
+            "## Business Overview\nBusiness details "
+            + ("x" * 200)
+            + "\n\n## Valuation & Recommendation\nClosing valuation."
+        )
+
+    def test_passing_review_preserves_draft_and_writes_audit(
+        self, tmp_path, monkeypatch
+    ):
+        import json
+
+        from src.stock_analysis.models.stock_data import ReportReviewResult
+
+        flow, fc = self._flow(tmp_path, monkeypatch)
+        draft = self._draft()
+
+        class _FakeResult:
+            pydantic = ReportReviewResult(
+                passed=True, issues_found=[], fixes_applied=[], revised_report=None
+            )
+
+        monkeypatch.setattr(flow, "_make_agent", lambda *a, **k: object())
+        monkeypatch.setattr(fc, "Task", lambda **k: k)
+        monkeypatch.setattr(fc, "_run_crew", lambda *a, **k: _FakeResult())
+
+        out = flow._review_and_fix_report(draft)
+        assert out == draft
+        audit = json.loads((tmp_path / "TEST" / "TEST_self_review.json").read_text())
+        assert audit["passed"] is True
+        assert audit["revised_applied"] is False
+
+    def test_failing_review_applies_fixes_before_saving_and_rendering(
+        self, tmp_path, monkeypatch
+    ):
+        import json
+
+        from src.stock_analysis.models.stock_data import ReportReviewResult
+
+        flow, fc = self._flow(tmp_path, monkeypatch)
+        draft = self._draft()
+        fixed = draft.replace("Initial thesis text.", "Verified fixed thesis text.")
+
+        class _FakeGenResult:
+            pydantic = None
+
+            def __str__(self):
+                return draft
+
+        class _FakeRevResult:
+            pydantic = ReportReviewResult(
+                passed=False,
+                issues_found=["Price typo"],
+                fixes_applied=["Corrected thesis wording"],
+                revised_report=fixed,
+            )
+
+        seen_agents = []
+
+        def _fake_make_agent(cls):
+            seen_agents.append(cls)
+            return object()
+
+        call_idx = [0]
+
+        def _fake_run_crew(*a, **k):
+            call_idx[0] += 1
+            return _FakeGenResult() if call_idx[0] == 1 else _FakeRevResult()
+
+        rendered = []
+        monkeypatch.setattr(flow, "_make_agent", _fake_make_agent)
+        monkeypatch.setattr(fc, "Task", lambda **k: k)
+        monkeypatch.setattr(fc, "_run_crew", _fake_run_crew)
+        monkeypatch.setattr(flow, "_render_html", lambda: rendered.append(1))
+
+        flow.generate_report()
+
+        assert seen_agents == [fc.ReportGeneratorAgent, fc.ReportReviewerAgent]
+        assert len(rendered) == 1
+        saved = (tmp_path / "TEST" / "TEST_comprehensive_report.md").read_text(
+            encoding="utf-8"
+        )
+        assert "Verified fixed thesis text." in saved
+        audit = json.loads((tmp_path / "TEST" / "TEST_self_review.json").read_text())
+        assert audit["passed"] is False
+        assert audit["revised_applied"] is True
+        assert audit["fixes_applied"] == ["Corrected thesis wording"]
+
+    def test_truncated_revision_or_exception_keeps_original_draft(
+        self, tmp_path, monkeypatch
+    ):
+        from src.stock_analysis.models.stock_data import ReportReviewResult
+
+        flow, fc = self._flow(tmp_path, monkeypatch)
+        draft = self._draft()
+
+        class _BadRevResult:
+            pydantic = ReportReviewResult(
+                passed=False,
+                issues_found=["bad"],
+                fixes_applied=["attempted"],
+                revised_report="## Investment Thesis\nToo short",
+            )
+
+        monkeypatch.setattr(flow, "_make_agent", lambda *a, **k: object())
+        monkeypatch.setattr(fc, "Task", lambda **k: k)
+        monkeypatch.setattr(fc, "_run_crew", lambda *a, **k: _BadRevResult())
+
+        assert flow._review_and_fix_report(draft) == draft
+
+        monkeypatch.setattr(
+            fc,
+            "_run_crew",
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("reviewer error")),
+        )
+        assert flow._review_and_fix_report(draft) == draft

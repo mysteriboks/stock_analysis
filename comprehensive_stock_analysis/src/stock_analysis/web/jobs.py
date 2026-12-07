@@ -22,8 +22,8 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import progress
 
@@ -31,6 +31,21 @@ _logger = logging.getLogger(__name__)
 
 _ACTIVE_STATES = ("queued", "running")
 _DEPTH_RANK = {"quick": 0, "standard": 1, "deep": 2}
+_FALLBACK_ESTIMATE_S = {"quick": 45, "standard": 120, "deep": 240}
+
+
+def estimate_duration_seconds(depth: str) -> Tuple[int, str]:
+    """Return an indicative duration (seconds, source) for *depth*."""
+    try:
+        from . import db
+
+        typical = db.typical_duration_seconds(depth)
+        if typical is not None:
+            return typical, "history"
+    except Exception:
+        pass
+    return _FALLBACK_ESTIMATE_S.get(depth, 120), "default"
+
 
 # Python sets a process-global flag at interpreter shutdown, after which every
 # ThreadPoolExecutor.submit() — ours and litellm's alike — raises this. An
@@ -45,7 +60,7 @@ def _is_shutdown_error(text: Optional[str]) -> bool:
 
 
 def _now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 class JobConflictError(RuntimeError):
@@ -61,6 +76,7 @@ class Job:
     use_cache: bool
     llm_provider: Optional[str] = None
     model: Optional[str] = None
+    category_models: Optional[Dict[str, Dict[str, str]]] = None
     # True = reuse specialist stage outputs already on disk instead of paying
     # for them again. Set when refreshing a run that finished incomplete.
     resume: bool = False
@@ -84,6 +100,7 @@ class Job:
     created_at: str = field(default_factory=_now)
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
+    estimated_seconds: Optional[int] = None
     tracker: Optional[progress.StageTracker] = None
 
 
@@ -142,12 +159,15 @@ class JobManager:
         resume: bool = False,
         llm_provider: Optional[str] = None,
         model: Optional[str] = None,
+        category_models: Optional[Dict[str, Dict[str, str]]] = None,
     ) -> Job:
         """Enqueue an analysis. If an equal-or-deeper run for the same symbol is
         already queued/running, return that job instead (coalescing) so repeated
         or scheduled submissions never pile up duplicate work."""
         with self._lock:
-            existing = self._find_coalescible(symbol, depth, llm_provider, model)
+            existing = self._find_coalescible(
+                symbol, depth, llm_provider, model, category_models
+            )
             if existing is not None:
                 return existing
             job = Job(
@@ -158,6 +178,7 @@ class JobManager:
                 use_cache=use_cache,
                 llm_provider=llm_provider,
                 model=model,
+                category_models=category_models,
                 resume=resume,
                 origin=origin,
             )
@@ -173,6 +194,7 @@ class JobManager:
         depth: str,
         llm_provider: Optional[str],
         model: Optional[str],
+        category_models: Optional[Dict[str, Dict[str, str]]] = None,
     ) -> Optional[Job]:
         """A queued/running job for *symbol* whose depth covers *depth* (caller
         must hold the lock)."""
@@ -186,6 +208,7 @@ class JobManager:
                 and _DEPTH_RANK.get(job.depth, 1) >= want
                 and job.llm_provider == llm_provider
                 and job.model == model
+                and job.category_models == category_models
             ):
                 return job
         return None
@@ -304,6 +327,7 @@ class JobManager:
 
         job.state = "running"
         job.started_at = _now()
+        job.estimated_seconds = estimate_duration_seconds(job.depth)[0]
         job.tracker = progress.StageTracker()
         progress.set_active(job.tracker)
         self._persist(job)
@@ -319,6 +343,23 @@ class JobManager:
         pending_error: Optional[str] = None
         pending_progress: Optional[float] = None
         try:
+            if job.origin == "scheduled":
+                from . import db
+                from .scheduler import _daily_cap
+
+                cap = _daily_cap()
+                if cap is not None and db.scheduled_llm_calls_today() >= cap:
+                    pending_state = "aborted"
+                    pending_stage = "Skipped (daily cap)"
+                    pending_error = "daily LLM call cap reached"
+                    _logger.info(
+                        "scheduled job %s (%s) skipped — daily cap (%d) reached",
+                        job.id,
+                        job.symbol,
+                        cap,
+                    )
+                    return
+
             from ..tools.free_data_collection import resolve_symbol
 
             info = resolve_symbol(job.symbol)
@@ -354,6 +395,7 @@ class JobManager:
                 asset_type=job.asset_type,
                 use_data_cache=job.use_cache,
                 resume=job.resume,
+                category_models=job.category_models,
             )
             result = app.analyze_stock(job.symbol)
             job.result = result
@@ -400,6 +442,8 @@ class JobManager:
                 pending_stage = "Aborted" if job.cancel_requested else "Failed"
                 pending_error = None if job.cancel_requested else str(exc)
         finally:
+            if job.tracker is not None:
+                job.tracker.finish()
             progress.set_active(None)
             # Review a completed run against the display contract before the
             # status is written, so the marker carries the verdict. A run that
@@ -578,6 +622,14 @@ class JobManager:
         rec = None
         if job.result:
             rec = job.result.get("recommendation")
+        elapsed_seconds, phase_timings = (
+            job.tracker.timings() if job.tracker is not None else (0.0, {})
+        )
+        estimated_seconds = (
+            job.estimated_seconds
+            if job.estimated_seconds is not None
+            else estimate_duration_seconds(job.depth)[0]
+        )
         return {
             "id": job.id,
             "symbol": job.symbol,
@@ -590,6 +642,9 @@ class JobManager:
             "activity": activity,
             "progress": round(float(prog), 3),
             "queue_position": self._queue_position(job),
+            "elapsed_seconds": elapsed_seconds,
+            "estimated_seconds": estimated_seconds,
+            "phase_timings": phase_timings,
             "token_usage": token_usage,
             "llm_calls": llm_calls,
             "error": job.error,

@@ -32,6 +32,8 @@ _KNOWN_INPUTS = {
     "positioning_data",  # verified short interest / analyst mix / targets
     "shareholder_returns_data",  # any depth, when FMP_API_KEY is configured
     "analyses_summary",  # passed by synthesize_recommendation / generate_report
+    "depth_guidance",  # passed by generate_report for quick/standard/deep scaling
+    "draft_report",  # passed by _review_and_fix_report to report_reviewer
     "historical_context",  # passed by synthesize_recommendation from past rec_history
     "analysis_key",  # passed per stage by _run_stages
 }
@@ -70,6 +72,7 @@ class TestFlowTasksConfig:
             "economic",
             "recommendation",
             "report",
+            "report_review",
         ):
             assert key in cfg, f"missing section: {key}"
         assert "rigor_footer" in cfg["shared"]

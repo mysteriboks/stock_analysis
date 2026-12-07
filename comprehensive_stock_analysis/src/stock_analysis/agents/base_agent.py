@@ -1,14 +1,20 @@
 """Base agent class with centralised LLM configuration resolution."""
 
+import asyncio
 import os
 import re
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 from crewai import LLM, Agent
 
 from ..config.loader import AgentConfig, config_loader
 from ..config.settings import settings
-from ..llm_budget import check_and_increment
+from ..llm_budget import (
+    AnalysisAbortedError,
+    LLMBudgetExceededError,
+    check_and_increment,
+)
 
 # Matches OpenAI's 400 when a model only accepts the default temperature, e.g.
 # "Unsupported value: 'temperature' does not support 0 with this model."
@@ -17,20 +23,18 @@ _TEMPERATURE_UNSUPPORTED_RE = re.compile(
 )
 
 # Providers that authenticate with a single API-key env var (LiteLLM's own
-# naming), checked directly via os.environ since Settings only models the two
-# providers this app wires an explicit api_key kwarg for (openai, anthropic —
-# see BaseAgent._build_llm). Providers not listed here (ollama, azure,
-# bedrock, vertexai, and anything unlisted) use multi-value or credential-file
-# auth, or need no key at all — validated by LiteLLM/the provider SDK at call
-# time instead of here.
+# naming), checked directly via os.environ since Settings only models the four
+# providers this app wires an explicit api_key kwarg for (openai, anthropic,
+# gemini, openrouter — see BaseAgent._build_llm). Providers not listed here
+# (ollama, azure, bedrock, vertexai, and anything unlisted) use multi-value or
+# credential-file auth, or need no key at all — validated by LiteLLM/the
+# provider SDK at call time instead of here.
 _PROVIDER_API_KEY_ENV = {
     "groq": "GROQ_API_KEY",
     "mistral": "MISTRAL_API_KEY",
     "cohere": "COHERE_API_KEY",
     "huggingface": "HUGGINGFACE_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
-    "openrouter": "OPENROUTER_API_KEY",
-    "gemini": "GEMINI_API_KEY",
     "xai": "XAI_API_KEY",
     "perplexity": "PERPLEXITYAI_API_KEY",
     "fireworks_ai": "FIREWORKS_AI_API_KEY",
@@ -39,15 +43,88 @@ _PROVIDER_API_KEY_ENV = {
     "zai": "ZAI_API_KEY",
 }
 
-_PROVIDER_ALIASES = {"z.ai": "zai"}
+_PROVIDER_ALIASES = {"z.ai": "zai", "google": "gemini"}
+
+
+def _resolve_gemini_api_key() -> Optional[str]:
+    return (
+        settings.gemini_api_key
+        or settings.google_api_key
+        or os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("GOOGLE_API_KEY")
+    )
+
+
+def _resolve_openrouter_api_key() -> Optional[str]:
+    return settings.openrouter_api_key or os.environ.get("OPENROUTER_API_KEY")
+
 
 # Matches OpenAI's 400 when a reasoning model can't combine tools + reasoning_effort
 # on /v1/chat/completions, e.g. "Function tools with reasoning_effort are not
-# supported for gpt-5.6-luna in /v1/chat/completions. ... or set reasoning_effort
-# to 'none'." — the message itself names the fix.
+# supported for gpt-5.6-luna / gpt-6-luna in /v1/chat/completions. ... or set
+# reasoning_effort to 'none'." — the message itself names the fix.
 _REASONING_EFFORT_TOOLS_UNSUPPORTED_RE = re.compile(
     r"reasoning_effort.{0,60}not supported", re.IGNORECASE
 )
+
+# Matches providers/models that reject reasoning_effort outright as an unknown
+# or unsupported parameter (without the tool-use "set reasoning_effort to 'none'"
+# guidance above).
+_REASONING_EFFORT_UNSUPPORTED_RE = re.compile(
+    r"(?:unrecognized|unknown|unexpected|invalid|unsupported)\s+"
+    r"(?:parameter|field|argument).*reasoning_effort"
+    r"|reasoning_effort.{0,60}"
+    r"(?:not accepted|is not allowed|unknown|unrecognized|invalid)",
+    re.IGNORECASE,
+)
+
+_EMPTY_RESPONSE_RE = re.compile(
+    r"Invalid response from LLM call.*None or empty", re.IGNORECASE
+)
+
+_TRAILING_MODEL_TURN_RE = re.compile(r"ending with a model turn", re.IGNORECASE)
+
+_TRANSIENT_OVERLOAD_RE = re.compile(
+    r"\b(502|503|504)\b|UNAVAILABLE|overloaded_error|high demand|"
+    r"temporarily unavailable",
+    re.IGNORECASE,
+)
+_TRANSIENT_MAX_RETRIES = 3
+_TRANSIENT_BASE_DELAY_S = 2.0
+
+
+def _ensure_ends_with_user_turn(
+    args: tuple, kwargs: Dict[str, Any]
+) -> Tuple[tuple, Dict[str, Any], bool]:
+    """Append a user turn if ``messages`` ends on an assistant/model turn.
+
+    Gemini rejects requests whose final message has role ``assistant``/``model``
+    (which CrewAI occasionally passes on tool/iteration continuations). Returns
+    shallow-copied args/kwargs so caller lists are never mutated in place.
+    """
+    cont = {"role": "user", "content": "Continue."}
+    if "messages" in kwargs:
+        msgs = kwargs["messages"]
+        if (
+            isinstance(msgs, list)
+            and msgs
+            and isinstance(msgs[-1], dict)
+            and str(msgs[-1].get("role", "")).lower() in ("assistant", "model")
+        ):
+            new_kwargs = dict(kwargs)
+            new_kwargs["messages"] = [*msgs, cont]
+            return args, new_kwargs, True
+    elif args:
+        msgs = args[0]
+        if (
+            isinstance(msgs, list)
+            and msgs
+            and isinstance(msgs[-1], dict)
+            and str(msgs[-1].get("role", "")).lower() in ("assistant", "model")
+        ):
+            new_args = ([*msgs, cont], *args[1:])
+            return new_args, kwargs, True
+    return args, kwargs, False
 
 
 def _with_llm_param_fallbacks(llm: Any) -> Any:
@@ -57,7 +134,7 @@ def _with_llm_param_fallbacks(llm: Any) -> Any:
     tools together with reasoning_effort on /v1/chat/completions, isn't
     consistent within a model family or predictable from the name (e.g.
     gpt-5.4-mini/nano accept custom temperature but gpt-5.5 doesn't;
-    gpt-5.6-luna needs reasoning_effort='none' to use tools at all) and shifts
+    gpt-5/gpt-6 models may need reasoning_effort='none' to use tools at all) and shifts
     as new models ship — so this reacts to the provider's actual 400 instead of
     guessing per-model support upfront. The mutation persists on the llm
     instance, so only the first call on a given agent's LLM ever pays for a
@@ -69,31 +146,126 @@ def _with_llm_param_fallbacks(llm: Any) -> Any:
         if llm.temperature is not None and _TEMPERATURE_UNSUPPORTED_RE.search(msg):
             llm.temperature = None
             return True
-        if llm.additional_params.get(
-            "reasoning_effort"
-        ) != "none" and _REASONING_EFFORT_TOOLS_UNSUPPORTED_RE.search(msg):
-            # crewai's native OpenAICompletion class only forwards the
-            # `reasoning_effort` *field* when its own is_o1_model check
-            # matches (a hardcoded `"o1" in model.lower()` substring test
-            # that doesn't know about gpt-5/o3/o4 — setting llm.reasoning_effort
-            # directly is silently dropped for those). additional_params is
-            # merged into the outgoing request unconditionally by every
-            # completion-param builder (native and generic LiteLLM alike), so
-            # route the override through there instead.
-            llm.additional_params["reasoning_effort"] = "none"
-            llm.reasoning_effort = "none"
-            return True
+        params = getattr(llm, "additional_params", None)
+        if isinstance(params, dict):
+            if params.get(
+                "reasoning_effort"
+            ) != "none" and _REASONING_EFFORT_TOOLS_UNSUPPORTED_RE.search(msg):
+                # crewai's native OpenAICompletion class only forwards the
+                # `reasoning_effort` *field* when its own is_o1_model check
+                # matches (a hardcoded `"o1" in model.lower()` substring test that
+                # doesn't know about gpt-5/gpt-6/o3/o4 — setting llm.reasoning_effort
+                # directly is silently dropped for those). additional_params is
+                # merged into the outgoing request unconditionally by every
+                # completion-param builder (native and generic LiteLLM alike), so
+                # route the override through there instead.
+                params["reasoning_effort"] = "none"
+                llm.reasoning_effort = "none"
+                return True
+            if (
+                "reasoning_effort" in params
+                and _REASONING_EFFORT_UNSUPPORTED_RE.search(msg)
+            ):
+                params.pop("reasoning_effort", None)
+                llm.reasoning_effort = None
+                return True
         return False
+
+    def _recover_empty_response() -> bool:
+        """Lower reasoning_effort and raise token cap if thinking exhausts budget."""
+        changed = False
+        params = getattr(llm, "additional_params", None)
+        if not isinstance(params, dict):
+            params = {}
+            llm.additional_params = params
+        cur_effort = params.get("reasoning_effort") or getattr(
+            llm, "reasoning_effort", None
+        )
+        next_effort = {
+            "high": "low",
+            "medium": "low",
+            "low": "none",
+            "minimal": "none",
+        }.get(str(cur_effort).lower() if cur_effort else "")
+        if cur_effort is None:
+            next_effort = "low"
+        if next_effort and params.get("reasoning_effort") != next_effort:
+            params["reasoning_effort"] = next_effort
+            llm.reasoning_effort = next_effort
+            changed = True
+
+        for attr in ("max_completion_tokens", "max_tokens", "max_output_tokens"):
+            val = getattr(llm, attr, None)
+            if isinstance(val, int) and 0 < val < 16000:
+                setattr(llm, attr, min(32000, max(16000, val * 2)))
+                changed = True
+        return changed
+
+    is_gemini = (
+        "gemini" in str(getattr(llm, "model", "")).lower()
+        or getattr(llm, "llm_type", "") == "gemini"
+    )
+
+    def _prepare(args: tuple, kwargs: Dict[str, Any]) -> Tuple[tuple, Dict[str, Any]]:
+        if is_gemini:
+            new_args, new_kwargs, _ = _ensure_ends_with_user_turn(args, kwargs)
+            return new_args, new_kwargs
+        return args, kwargs
+
+    def _retry_trailing_turn(
+        e: Exception, args: tuple, kwargs: Dict[str, Any]
+    ) -> Optional[Tuple[tuple, Dict[str, Any]]]:
+        if _TRAILING_MODEL_TURN_RE.search(str(e)):
+            new_args, new_kwargs, changed = _ensure_ends_with_user_turn(args, kwargs)
+            if changed:
+                return new_args, new_kwargs
+        return None
+
+    def _transient_delay(e: Exception, attempt: int) -> Optional[float]:
+        if attempt >= _TRANSIENT_MAX_RETRIES:
+            return None
+        if isinstance(e, (AnalysisAbortedError, LLMBudgetExceededError)):
+            return None
+        msg = str(e)
+        if "limit: 0" in msg:
+            return None
+        if _TRANSIENT_OVERLOAD_RE.search(msg):
+            return _TRANSIENT_BASE_DELAY_S * (2**attempt)
+        return None
 
     orig_call = llm.call
 
     def _call(*args: Any, **kwargs: Any) -> Any:
-        try:
-            return orig_call(*args, **kwargs)
-        except Exception as e:
-            if _apply_fallback(e):
-                return orig_call(*args, **kwargs)
-            raise
+        call_args, call_kwargs = _prepare(args, kwargs)
+        param_retried = False
+        empty_retried = False
+        for attempt in range(_TRANSIENT_MAX_RETRIES + 1):
+            try:
+                res = orig_call(*call_args, **call_kwargs)
+                if (
+                    res is None or (isinstance(res, str) and not res.strip())
+                ) and not empty_retried:
+                    if _recover_empty_response():
+                        empty_retried = True
+                        continue
+                return res
+            except Exception as e:
+                if not empty_retried and _EMPTY_RESPONSE_RE.search(str(e)):
+                    if _recover_empty_response():
+                        empty_retried = True
+                        continue
+                if not param_retried and _apply_fallback(e):
+                    param_retried = True
+                    continue
+                retried = _retry_trailing_turn(e, call_args, call_kwargs)
+                if retried is not None:
+                    call_args, call_kwargs = retried
+                    continue
+                delay = _transient_delay(e, attempt)
+                if delay is not None:
+                    time.sleep(delay)
+                    continue
+                raise
 
     llm.call = _call
 
@@ -101,12 +273,36 @@ def _with_llm_param_fallbacks(llm: Any) -> Any:
     if orig_acall is not None:
 
         async def _acall(*args: Any, **kwargs: Any) -> Any:
-            try:
-                return await orig_acall(*args, **kwargs)
-            except Exception as e:
-                if _apply_fallback(e):
-                    return await orig_acall(*args, **kwargs)
-                raise
+            call_args, call_kwargs = _prepare(args, kwargs)
+            param_retried = False
+            empty_retried = False
+            for attempt in range(_TRANSIENT_MAX_RETRIES + 1):
+                try:
+                    res = await orig_acall(*call_args, **call_kwargs)
+                    if (
+                        res is None or (isinstance(res, str) and not res.strip())
+                    ) and not empty_retried:
+                        if _recover_empty_response():
+                            empty_retried = True
+                            continue
+                    return res
+                except Exception as e:
+                    if not empty_retried and _EMPTY_RESPONSE_RE.search(str(e)):
+                        if _recover_empty_response():
+                            empty_retried = True
+                            continue
+                    if not param_retried and _apply_fallback(e):
+                        param_retried = True
+                        continue
+                    retried = _retry_trailing_turn(e, call_args, call_kwargs)
+                    if retried is not None:
+                        call_args, call_kwargs = retried
+                        continue
+                    delay = _transient_delay(e, attempt)
+                    if delay is not None:
+                        await asyncio.sleep(delay)
+                        continue
+                    raise
 
         llm.acall = _acall
     return llm
@@ -174,15 +370,29 @@ def preflight_llm_credentials(provider_override: Optional[str] = None) -> List[s
 
     problems: List[str] = []
     for p in sorted(providers):
-        p = p.lower()
-        if p == "openai" and not settings.openai_api_key:
-            problems.append(
-                "provider 'openai' is selected but OPENAI_API_KEY is not set"
-            )
-        elif p == "anthropic" and not settings.anthropic_api_key:
-            problems.append(
-                "provider 'anthropic' is selected but ANTHROPIC_API_KEY is not set"
-            )
+        p = _PROVIDER_ALIASES.get(p.lower(), p.lower())
+        if p == "openai":
+            if not settings.openai_api_key:
+                problems.append(
+                    "provider 'openai' is selected but OPENAI_API_KEY is not set"
+                )
+        elif p == "anthropic":
+            if not settings.anthropic_api_key:
+                problems.append(
+                    "provider 'anthropic' is selected but ANTHROPIC_API_KEY is not set"
+                )
+        elif p == "gemini":
+            if not _resolve_gemini_api_key():
+                problems.append(
+                    "provider 'gemini' is selected but GEMINI_API_KEY "
+                    "(or GOOGLE_API_KEY) is not set"
+                )
+        elif p == "openrouter":
+            if not _resolve_openrouter_api_key():
+                problems.append(
+                    "provider 'openrouter' is selected but "
+                    "OPENROUTER_API_KEY is not set"
+                )
         elif p in _PROVIDER_API_KEY_ENV and not os.environ.get(
             _PROVIDER_API_KEY_ENV[p]
         ):
@@ -245,6 +455,7 @@ class BaseAgent:
             "max_tokens": g.max_tokens,
             "timeout": g.timeout,
             "max_retries": g.max_retries,
+            "reasoning_effort": g.reasoning_effort,
         }
 
         # 2. Apply settings (env vars) — only when non-empty
@@ -273,6 +484,7 @@ class BaseAgent:
                 "max_tokens",
                 "timeout",
                 "max_retries",
+                "reasoning_effort",
             ):
                 if cat_yaml.get(key) is not None:
                     resolved[key] = cat_yaml[key]
@@ -286,11 +498,12 @@ class BaseAgent:
             "max_tokens",
             "timeout",
             "max_retries",
+            "reasoning_effort",
         ):
             if agent_yaml.get(key) is not None:
                 resolved[key] = agent_yaml[key]
 
-        # 5. Apply agents.yaml llm_config block (provider/model/temperature/max_tokens)
+        # 5. Apply agents.yaml llm_config block
         agent_block = self.config.llm_config or {}
         for key in (
             "provider",
@@ -299,6 +512,7 @@ class BaseAgent:
             "max_tokens",
             "timeout",
             "max_retries",
+            "reasoning_effort",
         ):
             if agent_block.get(key) is not None:
                 resolved[key] = agent_block[key]
@@ -312,7 +526,7 @@ class BaseAgent:
         return resolved
 
     # OpenAI models that require max_completion_tokens instead of max_tokens
-    _COMPLETION_TOKENS_PREFIXES = ("o1", "o3", "o4-", "gpt-5")
+    _COMPLETION_TOKENS_PREFIXES = ("o1", "o3", "o4-", "gpt-5", "gpt-6")
 
     def _uses_completion_tokens(self, model: str) -> bool:
         """Return True for OpenAI models that only accept max_completion_tokens."""
@@ -351,6 +565,16 @@ class BaseAgent:
                 "ANTHROPIC_API_KEY is not set. "
                 "Set it in .env or as an environment variable."
             )
+        if provider == "gemini" and not _resolve_gemini_api_key():
+            raise ValueError(
+                "GEMINI_API_KEY (or GOOGLE_API_KEY) is not set. "
+                "Set it in .env or as an environment variable."
+            )
+        if provider == "openrouter" and not _resolve_openrouter_api_key():
+            raise ValueError(
+                "OPENROUTER_API_KEY is not set. "
+                "Set it in .env or as an environment variable."
+            )
 
         # Build the LiteLLM model string: "<prefix><model>". A slash inside
         # an OpenRouter model ID is not itself a LiteLLM provider prefix.
@@ -361,34 +585,70 @@ class BaseAgent:
         else:
             litellm_model = f"{prefix}{model.lstrip('/')}"
 
-        # Newer OpenAI models (o1, o3, gpt-5, …) only accept max_completion_tokens.
-        # The crewai native OpenAI class branches on which parameter is set.
-        token_kwargs: dict = (
-            {"max_completion_tokens": self._resolved["max_tokens"]}
-            if provider == "openai" and self._uses_completion_tokens(model)
-            else {"max_tokens": self._resolved["max_tokens"]}
-        )
+        # Newer OpenAI models (o1, o3, gpt-5, gpt-6, …) use max_completion_tokens;
+        # CrewAI's native GeminiCompletion reads max_output_tokens rather than
+        # max_tokens.
+        if provider == "openai" and self._uses_completion_tokens(model):
+            token_kwargs: dict = {"max_completion_tokens": self._resolved["max_tokens"]}
+        elif provider == "gemini":
+            token_kwargs = {"max_output_tokens": self._resolved["max_tokens"]}
+        else:
+            token_kwargs = {"max_tokens": self._resolved["max_tokens"]}
 
-        return _with_budget(
-            _with_llm_param_fallbacks(
-                LLM(
-                    model=litellm_model,
-                    temperature=self._resolved["temperature"],
-                    **token_kwargs,
-                    timeout=self._resolved["timeout"],
-                    max_retries=self._resolved["max_retries"],
-                    api_key=(
-                        settings.openai_api_key
-                        if provider == "openai"
+        extra_kwargs: Dict[str, Any] = {}
+        if provider == "openrouter":
+            extra_kwargs["base_url"] = settings.openrouter_base_url
+            headers: Dict[str, str] = {}
+            if settings.openrouter_app_name:
+                headers["X-Title"] = settings.openrouter_app_name
+            if settings.openrouter_site_url:
+                headers["HTTP-Referer"] = settings.openrouter_site_url
+            if headers:
+                extra_kwargs["default_headers"] = headers
+
+        llm = LLM(
+            model=litellm_model,
+            temperature=self._resolved["temperature"],
+            **token_kwargs,
+            timeout=self._resolved["timeout"],
+            max_retries=self._resolved["max_retries"],
+            api_key=(
+                settings.openai_api_key
+                if provider == "openai"
+                else (
+                    settings.anthropic_api_key
+                    if provider == "anthropic"
+                    else (
+                        _resolve_gemini_api_key()
+                        if provider == "gemini"
                         else (
-                            settings.anthropic_api_key
-                            if provider == "anthropic"
+                            _resolve_openrouter_api_key()
+                            if provider == "openrouter"
                             else None
                         )
-                    ),
+                    )
                 )
-            )
+            ),
+            **extra_kwargs,
         )
+
+        # Forward reasoning_effort via additional_params for OpenRouter and
+        # OpenAI GPT-5/6/o-series models so unbounded internal thinking tokens
+        # cannot consume the entire max_tokens budget. Direct Anthropic/Gemini
+        # providers reject OpenAI's reasoning_effort field, so omit it there.
+        effort = self._resolved.get("reasoning_effort")
+        if effort and (
+            provider == "openrouter"
+            or (provider == "openai" and self._uses_completion_tokens(model))
+        ):
+            params = getattr(llm, "additional_params", None)
+            if not isinstance(params, dict):
+                params = {}
+                llm.additional_params = params
+            params["reasoning_effort"] = effort
+            llm.reasoning_effort = effort
+
+        return _with_budget(_with_llm_param_fallbacks(llm))
 
     # ── Agent creation ────────────────────────────────────────────────────────
 
@@ -432,6 +692,20 @@ class BaseAgent:
         return Agent(**kwargs)
 
     # ── Public helpers ────────────────────────────────────────────────────────
+
+    def apply_category_overrides(
+        self, category_models: Optional[Dict[str, Dict[str, str]]]
+    ) -> None:
+        """Apply per-run category provider/model overrides on top of resolved config."""
+        cat = self._resolved.get("category")
+        if not cat or not category_models:
+            return
+        override = category_models.get(cat) or {}
+        if override.get("provider"):
+            self._resolved["provider"] = override["provider"]
+        if override.get("model"):
+            self._resolved["model"] = override["model"]
+        self._llm = None
 
     def get_agent(self) -> Agent:
         if self._agent is None:

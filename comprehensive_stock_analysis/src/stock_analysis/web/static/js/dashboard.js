@@ -1,8 +1,9 @@
 // Report view: embed the full HTML report + build the interactive Overview
 // dashboard from chart_data.json using Chart.js, themed to match light/dark.
-import { $, $$, el, fetchJSON, fmtNum, fmtMoney, fmtCompact, badgeClass, theme, timeAgo, makeSortable } from "./util.js";
+import { $, $$, el, fetchJSON, fmtNum, fmtMoney, fmtCompact, badgeClass, theme, isDark, timeAgo, makeSortable } from "./util.js";
 import { renderPriceChart } from "./priceChart.js";
 import { periodSelector, symbolChipInput } from "./chartControls.js";
+import { toast } from "./ui.js";
 
 let charts = [];
 let last = null; // { symbol, chart, rec } — kept so we can re-theme without refetch
@@ -20,7 +21,9 @@ function chartDefaults() {
   Chart.defaults.color = t.faint;
   Chart.defaults.plugins.legend.labels.boxWidth = 11;
   Chart.defaults.plugins.legend.labels.boxHeight = 11;
-  Chart.defaults.plugins.tooltip.backgroundColor = t.text === "#4a5a70" ? "#0f1b2d" : "#0a1019";
+  Chart.defaults.plugins.tooltip.backgroundColor = isDark() ? "#141e30" : "#0f172a";
+  Chart.defaults.plugins.tooltip.titleColor = "#f1f5f9";
+  Chart.defaults.plugins.tooltip.bodyColor = "#e2e8f0";
   Chart.defaults.plugins.tooltip.padding = 10;
   Chart.defaults.plugins.tooltip.cornerRadius = 8;
 }
@@ -86,11 +89,7 @@ function buildDashboard() {
   destroyCharts();
   chartDefaults();
 
-  if (chart.data_fetched_at) host.append(freshnessChip(chart.data_fetched_at));
-  if (rec && rec.recommendation) host.append(recBanner(rec));
-  // What the company is and where the stock stands, before any chart. Reading
-  // six numeric tiles and a price line should not be the only way to find out
-  // what you are looking at.
+  host.append(bentoHero(symbol, company, chart, isEtf, rec));
   const summary = summaryPanel(company, chart, isEtf, rec);
   if (summary) host.append(summary);
   host.append(isEtf
@@ -117,6 +116,10 @@ function buildDashboard() {
   const geo = chart.revenue_by_geography;
   if (geo && Object.keys(geo.segments || {}).length) {
     grid.append(panel(`Revenue by geography (FY${geo.fiscal_year})`, segmentChart, geo));
+  }
+
+  if (!isEtf && (chart.valuation_scenarios || []).length) {
+    host.append(whatIfValuationPanel(chart.valuation_scenarios, (chart.key_stats || {}).current_price));
   }
 
   const sent = chart.sentiment_snapshot || {};
@@ -146,26 +149,137 @@ function skeleton() {
 
 const deltaCls = (v) => (v == null ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "");
 
-function freshnessChip(iso) {
-  const ago = timeAgo(iso);
-  return el("div", { class: "freshness-row" },
-    el("span", { class: "chip" }, `Data as of ${ago || (iso || "").replace("T", " ")}`));
+function logoBox(symbol, website) {
+  const box = el("div", { class: "hero-mono" }, symbol.slice(0, 3));
+  if (website) {
+    try {
+      const host = new URL(website).hostname;
+      if (host) {
+        const img = el("img", { src: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`, alt: "" });
+        img.addEventListener("error", () => { box.textContent = symbol.slice(0, 3); });
+        box.innerHTML = "";
+        box.append(img);
+      }
+    } catch (_) { /* keep monogram */ }
+  }
+  return box;
 }
 
-function recBanner(rec) {
-  const upside = rec.target_price && rec.current_price
-    ? ((rec.target_price - rec.current_price) / rec.current_price) * 100 : null;
-  return el("div", { class: "rec-banner" },
-    el("span", { class: "rec-badge " + badgeClass(rec.recommendation) }, (rec.recommendation || "—").toUpperCase()),
-    el("div", { class: "rec-meta" },
-      rec.target_price != null ? meta("Target", fmtMoney(rec.target_price)) : null,
-      upside !== null ? meta("Implied upside", (upside >= 0 ? "+" : "") + fmtNum(upside, 1) + "%", deltaCls(upside)) : null,
-      rec.risk_level ? meta("Risk", rec.risk_level) : null,
-      rec.confidence != null ? meta("Confidence", String(rec.confidence)) : null,
-    )
-  );
+function normalizeConfidence(conf) {
+  if (conf == null || Number.isNaN(Number(conf))) return null;
+  const n = Number(conf);
+  return n <= 1 ? Math.round(n * 100) : Math.round(n);
 }
-const meta = (k, v, cls) => el("span", {}, el("b", { class: cls || "" }, v), document.createTextNode(k));
+
+function targetRangeBar(chart, rec) {
+  const stats = chart.key_stats || {};
+  const pt = (chart.analyst || {}).price_targets || {};
+  const scens = chart.valuation_scenarios || [];
+  const findScen = (re) => (scens.find((s) => re.test(s.scenario || "")) || {}).intrinsic_per_share;
+  const current = stats.current_price ?? rec?.current_price ?? null;
+  const bear = findScen(/bear/i) ?? pt.low ?? null;
+  const base = rec?.target_price ?? findScen(/base/i) ?? pt.mean ?? null;
+  const bull = findScen(/bull/i) ?? pt.high ?? null;
+
+  const points = [bear, current, base, bull].filter((v) => typeof v === "number" && !Number.isNaN(v));
+  if (points.length < 2) return null;
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = max - min;
+  if (span <= 0) return null;
+  const pctPos = (v) => Math.max(4, Math.min(96, ((v - min) / span) * 100));
+
+  const track = el("div", { class: "range-track" });
+  if (base != null) {
+    track.append(el("div", {
+      class: "range-marker is-base",
+      style: `left:${pctPos(base)}%`,
+      title: `Target / Base: ${fmtMoney(base)}`,
+    }));
+  }
+  if (current != null) {
+    track.append(el("div", {
+      class: "range-marker is-current",
+      style: `left:${pctPos(current)}%`,
+      title: `Current price: ${fmtMoney(current)}`,
+    }));
+  }
+
+  return el("div", { class: "range-bar-wrap" },
+    el("div", { class: "range-bar-head" },
+      el("span", {}, "Target Range"),
+      current != null && base != null ? el("span", { class: "num " + deltaCls(base - current) },
+        `${base >= current ? "+" : ""}${fmtNum(((base - current) / current) * 100, 1)}% to target`) : null),
+    track,
+    el("div", { class: "range-legend num" },
+      bear != null ? el("span", {}, `Bear ${fmtMoney(bear)}`) : null,
+      base != null ? el("span", {}, `Base ${fmtMoney(base)}`) : null,
+      bull != null ? el("span", {}, `Bull ${fmtMoney(bull)}`) : null));
+}
+
+function bentoHero(symbol, company, chart, isEtf, rec) {
+  const stats = chart.key_stats || {};
+  const price = stats.current_price ?? rec?.current_price;
+  const recStr = (rec?.recommendation || "").toLowerCase();
+  const toneCls = recStr.includes("buy") ? "is-buy" : recStr.includes("sell") ? "is-sell" : recStr.includes("hold") ? "is-hold" : "";
+  const upside = rec?.target_price && price ? ((rec.target_price - price) / price) * 100 : null;
+  const ytd = isEtf ? (chart.etf_profile || {}).ytd_return : null;
+  const sectorLine = isEtf
+    ? [(chart.etf_profile || {}).category, (chart.etf_profile || {}).fund_family].filter(Boolean).join(" · ")
+    : [company.sector, company.industry].filter(Boolean).join(" · ");
+
+  const thesisText = (rec && typeof rec.summary === "string" && rec.summary.trim())
+    ? rec.summary.trim()
+    : (stockSummaryPoints(chart, isEtf)[0] || {}).a || "";
+
+  const ago = chart.data_fetched_at ? timeAgo(chart.data_fetched_at) : null;
+
+  const left = el("div", { class: "hero-left" },
+    el("div", { class: "hero-identity" },
+      logoBox(symbol, company.website),
+      el("div", { class: "hero-title-wrap" },
+        el("div", { class: "hero-title" },
+          el("span", { class: "hero-sym" }, symbol),
+          company.name ? el("span", { class: "muted" }, company.name) : null,
+          ago ? el("span", { class: "chip" }, `As of ${ago}`) : null),
+        sectorLine ? el("div", { class: "hero-sector" }, sectorLine) : null)),
+    el("div", { class: "hero-price-row" },
+      el("span", { class: "hero-price" }, fmtMoney(price)),
+      upside != null
+        ? el("span", { class: "hero-delta num " + deltaCls(upside) },
+            `${upside >= 0 ? "+" : ""}${fmtNum(upside, 1)}% implied upside`)
+        : ytd != null
+          ? el("span", { class: "hero-delta num " + deltaCls(ytd) },
+              `${ytd >= 0 ? "+" : ""}${fmtNum(ytd * 100, 2)}% YTD`)
+          : null),
+    thesisText ? el("p", { class: "hero-thesis" }, thesisText) : null);
+
+  const confPct = normalizeConfidence(rec?.confidence);
+  const rangeEl = targetRangeBar(chart, rec);
+  const verdictLabel = rec?.recommendation
+    ? rec.recommendation.toUpperCase()
+    : (isEtf ? "ETF OVERVIEW" : "SNAPSHOT");
+
+  const right = el("div", { class: "hero-right" },
+    el("div", { class: "verdict-top" },
+      el("div", {},
+        el("div", { class: "micro-label" }, rec?.recommendation ? "Advisor Verdict" : "Coverage"),
+        el("span", { class: "rec-badge verdict-badge-lg " + badgeClass(rec?.recommendation) }, verdictLabel)),
+      rec?.risk_level ? el("div", { class: "verdict-stat" },
+        el("span", { class: "micro-label" }, "Risk"),
+        el("span", { class: "val" }, rec.risk_level)) : null),
+    el("div", { class: "verdict-stats" },
+      rec?.target_price != null ? el("div", { class: "verdict-stat" },
+        el("span", { class: "micro-label" }, "Price Target"),
+        el("span", { class: "val num" }, fmtMoney(rec.target_price))) : null,
+      confPct != null ? el("div", { class: "verdict-stat" },
+        el("span", { class: "micro-label" }, `Confidence · ${confPct}%`),
+        el("div", { class: "confidence-track" },
+          el("div", { class: "confidence-fill", style: `width:${Math.max(5, Math.min(100, confPct))}%` }))) : null),
+    rangeEl);
+
+  return el("div", { class: `bento-hero ${toneCls}` }, left, right);
+}
 
 // ── Summary ────────────────────────────────────────────────────────────────
 // Company identity + a plain-language read on where the stock stands, above
@@ -174,15 +288,11 @@ const meta = (k, v, cls) => el("span", {}, el("b", { class: cls || "" }, v), doc
 // omitted entirely when there is nothing worth saying.
 function summaryPanel(company, chart, isEtf, rec) {
   const facts = companyFacts(company, chart, isEtf);
-  // Prefer the advisor's own two sentences — it can say *why* a stock moved
-  // ("stumbled after a Q2 miss and softer guidance"), which no amount of
-  // string assembly over price series can. The generated sentences stay as
-  // the fallback so a run whose recommendation stage failed still opens with
-  // something readable rather than nothing.
-  const written = (rec && typeof rec.summary === "string" && rec.summary.trim())
-    ? [{ a: rec.summary.trim() }]
-    : null;
-  const points = written || stockSummaryPoints(chart, isEtf);
+  // `bentoHero` already renders rec.summary (or stockSummaryPoints[0] when
+  // rec.summary is absent). Keep only additional generated paragraphs here so
+  // the hero thesis is never repeated verbatim directly beneath it.
+  const hasWritten = !!(rec && typeof rec.summary === "string" && rec.summary.trim());
+  const points = hasWritten ? [] : stockSummaryPoints(chart, isEtf).slice(1);
   const description = (company.description || "").trim();
   if (!description && !facts.length && !points.length) return null;
 
@@ -354,11 +464,21 @@ function weeksUntil(iso) {
 }
 
 function tiles(items) {
-  return el("div", { class: "tiles" }, items.filter(Boolean).map((it) =>
-    el("div", { class: "tile", title: it.title || null },
+  return el("div", { class: "tiles" }, items.filter(Boolean).map((it) => {
+    let rangeBar = null;
+    if (it.range && it.range.low != null && it.range.high != null && it.range.current != null && it.range.high > it.range.low) {
+      const pctPos = Math.max(2, Math.min(98, ((it.range.current - it.range.low) / (it.range.high - it.range.low)) * 100));
+      rangeBar = el("div", { class: "tile-range", title: `${fmtNum(pctPos, 0)}% of 52-week range` },
+        el("div", { class: "tile-range-track" },
+          el("div", { class: "tile-range-fill", style: `width:${pctPos}%` }),
+          el("div", { class: "tile-range-dot", style: `left:${pctPos}%` })));
+    }
+    return el("div", { class: "tile", title: it.title || null },
       el("div", { class: "k" }, it.k),
       el("div", { class: "v " + (it.cls || "") }, it.v),
-      it.sub ? el("div", { class: "sub" }, it.sub) : null)));
+      rangeBar,
+      it.sub ? el("div", { class: "sub" }, it.sub) : null);
+  }));
 }
 
 function keyTiles(stats, analyst) {
@@ -367,7 +487,8 @@ function keyTiles(stats, analyst) {
     { k: "Price", v: fmtMoney(stats.current_price) },
     { k: "Market cap", v: fmtMoney(stats.market_cap) },
     { k: "P/E", v: fmtNum(stats.pe_ratio, 1) },
-    { k: "52w range", v: stats.low_52w && stats.high_52w ? `${fmtNum(stats.low_52w)}–${fmtNum(stats.high_52w)}` : "—" },
+    { k: "52w range", v: stats.low_52w && stats.high_52w ? `${fmtNum(stats.low_52w)}–${fmtNum(stats.high_52w)}` : "—",
+      range: { low: stats.low_52w, high: stats.high_52w, current: stats.current_price } },
     { k: "Beta", v: fmtNum(stats.beta, 2) },
     { k: "Mean target", v: fmtMoney(pt.mean) },
   ]);
@@ -392,7 +513,8 @@ function etfTiles(stats, etf, symbol) {
     { k: "Expense ratio", v: pct(etf.expense_ratio) },
     { k: "Distribution yield", v: pct(etf.distribution_yield) },
     { k: "YTD return", v: pct(etf.ytd_return), cls: deltaCls(etf.ytd_return) },
-    { k: "52w range", v: stats.low_52w && stats.high_52w ? `${fmtNum(stats.low_52w)}–${fmtNum(stats.high_52w)}` : "—" },
+    { k: "52w range", v: stats.low_52w && stats.high_52w ? `${fmtNum(stats.low_52w)}–${fmtNum(stats.high_52w)}` : "—",
+      range: { low: stats.low_52w, high: stats.high_52w, current: stats.current_price } },
     etf.category ? { k: "Category", v: etf.category } : null,
     etf.fund_family ? { k: "Issuer", v: issuerLink(etf.fund_family, symbol) } : null,
   ]);
@@ -444,22 +566,44 @@ function peersTable(peers) {
     el("div", { style: "margin-top:12px" }, table));
 }
 
-// Live-fetched, period + comparison-symbol price chart. Falls back to the
-// pre-baked chart_data.json series (single line, 1y weekly) if the live
-// endpoint is unreachable, so the panel never renders empty.
+const CHART_PREFS_KEY = "equity-lens-chart-prefs";
+
+function loadChartPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CHART_PREFS_KEY) || "{}");
+    return {
+      period: raw.period || "1y",
+      smas: Array.isArray(raw.smas) ? raw.smas.filter((n) => [20, 50, 200].includes(n)) : [50],
+    };
+  } catch (_) {
+    return { period: "1y", smas: [50] };
+  }
+}
+
+function saveChartPrefs(state) {
+  try {
+    localStorage.setItem(CHART_PREFS_KEY, JSON.stringify({ period: state.period, smas: state.smas }));
+  } catch (_) { /* noop */ }
+}
+
+// Live-fetched, period + comparison-symbol + SMA overlay price chart.
 function priceChartPanel(symbol, fallbackHistory) {
-  const state = { period: "1y", compareSymbols: [] };
+  const prefs = loadChartPrefs();
+  const state = { period: prefs.period, smas: prefs.smas, compareSymbols: [] };
   const canvas = el("canvas");
   const chartHost = el("div", { style: "margin-top:12px" }, canvas);
   let chartInstance = null;
+  let latestSeries = null;
 
   function setChart(seriesList) {
+    latestSeries = seriesList;
     if (chartInstance) {
       try { chartInstance.destroy(); } catch (_) { /* noop */ }
       const idx = charts.indexOf(chartInstance);
       if (idx >= 0) charts.splice(idx, 1);
     }
-    chartInstance = renderPriceChart(canvas, seriesList);
+    const activeSmas = state.compareSymbols.length ? [] : state.smas;
+    chartInstance = renderPriceChart(canvas, seriesList, { smas: activeSmas });
     charts.push(chartInstance);
   }
 
@@ -473,16 +617,128 @@ function priceChartPanel(symbol, fallbackHistory) {
     }
   }
 
+  const smaWrap = el("div", { class: "sma-toggles" });
+  function renderSmas() {
+    smaWrap.innerHTML = "";
+    const disabled = state.compareSymbols.length > 0;
+    [20, 50, 200].forEach((n) => {
+      const active = !disabled && state.smas.includes(n);
+      smaWrap.append(el("button", {
+        type: "button",
+        class: "sma-chip" + (active ? " is-active" : ""),
+        disabled: disabled ? "disabled" : null,
+        title: disabled ? "SMAs disabled in multi-symbol comparison" : `Toggle ${n}-day Simple Moving Average`,
+        onclick: () => {
+          state.smas = state.smas.includes(n)
+            ? state.smas.filter((x) => x !== n)
+            : [...state.smas, n].sort((a, b) => a - b);
+          saveChartPrefs(state);
+          renderSmas();
+          if (latestSeries) setChart(latestSeries);
+        },
+      }, `SMA ${n}`));
+    });
+  }
+  renderSmas();
+
   const controls = el("div", { class: "panel-toolbar" },
-    periodSelector(state.period, (p) => { state.period = p; refetch(); }),
+    periodSelector(state.period, (p) => { state.period = p; saveChartPrefs(state); refetch(); }),
+    smaWrap,
     symbolChipInput({
       getSymbols: () => state.compareSymbols,
-      onChange: (syms) => { state.compareSymbols = syms; refetch(); },
+      onChange: (syms) => { state.compareSymbols = syms; renderSmas(); refetch(); },
       placeholder: "Compare (e.g. MSFT)",
     }));
 
   queueMicrotask(refetch);
   return el("div", { class: "panel" }, el("h3", {}, "Price"), controls, chartHost);
+}
+
+function dcfMultiple(gPct, rPct, tgPct) {
+  const g = gPct / 100;
+  const r = rPct / 100;
+  const tg = tgPct / 100;
+  if (r <= tg) return null;
+  let pv = 0;
+  let fcf = 1;
+  for (let t = 1; t <= 5; t++) {
+    fcf *= (1 + g);
+    pv += fcf / Math.pow(1 + r, t);
+  }
+  const tv = (fcf * (1 + tg)) / (r - tg);
+  pv += tv / Math.pow(1 + r, 5);
+  return pv;
+}
+
+function whatIfValuationPanel(scenarios, currentPrice) {
+  const base = scenarios.find((s) => /base/i.test(s.scenario || "")) || scenarios[0];
+  if (!base || base.intrinsic_per_share == null) return null;
+
+  const baseValue = Number(base.intrinsic_per_share);
+  const g0 = Number.isFinite(Number(base.growth_pct)) ? Number(base.growth_pct) : 8.0;
+  const r0 = Number.isFinite(Number(base.discount_pct)) ? Number(base.discount_pct) : 9.0;
+  const tg0 = Number.isFinite(Number(base.terminal_pct)) ? Number(base.terminal_pct) : 2.5;
+  const mult0 = dcfMultiple(g0, r0, tg0) || 1;
+
+  const state = {
+    wacc: Math.min(15, Math.max(6, r0)),
+    tg: Math.min(4.5, Math.max(1, tg0)),
+    growth: Math.min(30, Math.max(-5, g0)),
+  };
+
+  const body = el("div", { class: "whatif-body hidden" });
+  const toggleBtn = el("button", { type: "button", class: "whatif-toggle" },
+    el("h3", {}, "What-If Valuation Explorer"),
+    el("span", { class: "btn btn-ghost btn-xs" }, "Explore assumptions ▾"));
+  toggleBtn.addEventListener("click", () => {
+    const collapsed = body.classList.toggle("hidden");
+    toggleBtn.querySelector("span").textContent = collapsed ? "Explore assumptions ▾" : "Hide assumptions ▴";
+  });
+
+  const outBox = el("div", { class: "whatif-output" });
+  function updateOutput() {
+    outBox.innerHTML = "";
+    const m = dcfMultiple(state.growth, state.wacc, state.tg);
+    if (m == null) {
+      outBox.append(el("div", { class: "whatif-warn" }, "WACC must exceed terminal growth rate."));
+      return;
+    }
+    const implied = baseValue * (m / mult0);
+    const vsCurrent = currentPrice ? ((implied - currentPrice) / currentPrice) * 100 : null;
+    const vsBase = ((implied - baseValue) / baseValue) * 100;
+    outBox.append(
+      el("div", { class: "micro-label" }, "Implied Fair Value"),
+      el("div", { class: "hero-price" }, fmtMoney(implied)),
+      vsCurrent != null
+        ? el("div", { class: "num " + deltaCls(vsCurrent) },
+            `${vsCurrent >= 0 ? "+" : ""}${fmtNum(vsCurrent, 1)}% vs current price (${fmtMoney(currentPrice)})`)
+        : null,
+      el("div", { class: "muted num", style: "font-size:12.5px" },
+        `${vsBase >= 0 ? "+" : ""}${fmtNum(vsBase, 1)}% vs Base DCF (${fmtMoney(baseValue)})`));
+  }
+
+  function sliderRow(label, key, min, max, step) {
+    const valEl = el("b", { class: "num" }, `${fmtNum(state[key], 2)}%`);
+    const input = el("input", { type: "range", min: String(min), max: String(max), step: String(step), value: String(state[key]) });
+    input.addEventListener("input", () => {
+      state[key] = Number(input.value);
+      valEl.textContent = `${fmtNum(state[key], 2)}%`;
+      updateOutput();
+    });
+    return el("div", { class: "whatif-slider-row" },
+      el("div", { class: "whatif-slider-head" }, el("span", {}, label), valEl),
+      input);
+  }
+
+  body.append(
+    el("div", { class: "whatif-sliders" },
+      sliderRow("Discount Rate (WACC)", "wacc", 6, 15, 0.25),
+      sliderRow("Terminal Growth Rate", "tg", 1, 4.5, 0.25),
+      sliderRow("5-Yr FCF Growth", "growth", -5, 30, 0.5)),
+    outBox);
+  updateOutput();
+
+  return el("div", { class: "panel whatif-panel" }, toggleBtn, body);
 }
 
 function panel(title, builder, data) {
@@ -632,5 +888,6 @@ export function downloadReportPdf(symbol) {
   // footers and a localhost URL — was stamped onto every page, and the CSS
   // @page furniture the report declared was ignored because no browser
   // implements it.
+  toast(`Generating PDF for ${symbol}…`, { tone: "info" });
   window.location.href = `/api/reports/${encodeURIComponent(symbol)}/pdf`;
 }

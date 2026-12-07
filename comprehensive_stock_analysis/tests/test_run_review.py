@@ -616,3 +616,129 @@ class TestFiguresMustReconcile:
         )
         codes = [i["code"] for i in run_review.review_run("TEST")["issues"]]
         assert "market_cap_disagrees_within_the_document" in codes
+
+
+class TestQuantitativeExhibitsAndMarkdownTables:
+    """Verify deterministic exhibit sanity checks and Markdown table validation."""
+
+    def test_wacc_mismatch_and_duplicate_sensitivity_rows_flagged(self, report):
+        chart = {
+            **GOOD_CHART,
+            "valuation_scenarios": [
+                {"scenario": "Base", "discount_pct": 7.5, "intrinsic_per_share": 264.76}
+            ],
+            "dcf_sensitivity": {
+                "discount_rates": [5.17, 7.17, 9.17],
+                "growth_rates": [4.7, 6.7, 8.7],
+                "values": [
+                    [229.72, 264.76, 303.78],
+                    [229.72, 264.76, 303.78],
+                    [157.76, 182.78, 210.58],
+                ],
+                "base": {"discount_pct": 7.17, "growth_pct": 6.7},
+            },
+            "forecast_valuation": {"discount_pct": 7.17},
+        }
+        sym = report(chart=chart, rec=GOOD_REC)
+        result = run_review.review_run(sym)
+        codes = _codes(result)
+        assert "wacc_exhibit_mismatch" in codes
+        assert "dcf_sensitivity_duplicate_rows" in codes
+        assert result["ok"] is False
+
+    def test_runaway_capex_and_swapped_forecast_columns_flagged(self, report):
+        chart = {
+            **GOOD_CHART,
+            "forecast": {
+                "assumptions": {"base_revenue_m": 50600.0},
+                "years": [
+                    {
+                        "year": 2027,
+                        "revenue_m": 50600.0,
+                        "revenue_growth_pct": 0.0,
+                        "operating_margin_pct": 23.6,
+                        "operating_income_m": 11941.6,
+                        "capex_pct_of_revenue": 275.2,
+                    },
+                    {
+                        "year": 2028,
+                        "revenue_m": 54200.0,
+                        # Swapped growth & margin (real growth ~7.1%, margin ~24.7%)
+                        "revenue_growth_pct": 24.7,
+                        "operating_margin_pct": 7.1,
+                        "operating_income_m": 13360.7,
+                        "capex_pct_of_revenue": 423.9,
+                    },
+                ],
+            },
+        }
+        sym = report(chart=chart, rec=GOOD_REC)
+        result = run_review.review_run(sym)
+        codes = _codes(result)
+        assert "forecast_capex_runaway" in codes
+        assert "forecast_math_mismatch" in codes
+
+    def test_clean_aligned_exhibits_produce_no_exhibit_issues(self, report):
+        chart = {
+            **GOOD_CHART,
+            "valuation_scenarios": [
+                {"scenario": "Base", "discount_pct": 7.5, "intrinsic_per_share": 264.76}
+            ],
+            "dcf_sensitivity": {
+                "discount_rates": [7.5, 8.5, 9.5],
+                "growth_rates": [4.7, 6.7, 8.7],
+                "values": [
+                    [229.72, 264.76, 303.78],
+                    [190.00, 218.00, 249.00],
+                    [157.76, 182.78, 210.58],
+                ],
+                "base": {"discount_pct": 7.5, "growth_pct": 6.7},
+            },
+            "forecast_valuation": {"discount_pct": 7.5},
+            "forecast": {
+                "assumptions": {"base_revenue_m": 50554.6},
+                "years": [
+                    {
+                        "year": 2029,
+                        "revenue_m": 54154.4,
+                        "revenue_growth_pct": 7.1,
+                        "operating_margin_pct": 24.7,
+                        "operating_income_m": 13360.7,
+                        "capex_pct_of_revenue": 1.6,
+                    }
+                ],
+            },
+        }
+        sym = report(chart=chart, rec={**GOOD_REC, "target_price": 264.76})
+        result = run_review.review_run(sym)
+        assert result["ok"] is True
+        assert result["issues"] == []
+
+    def test_markdown_table_malformed_and_sparse_cells_detected(self, report, tmp_path):
+        sym = report(chart=GOOD_CHART, rec=GOOD_REC)
+        md_path = tmp_path / sym / f"{sym}_comprehensive_report.md"
+        md_path.write_text(
+            "## Peer Comparison\n\n"
+            "|\n"
+            "| Company | Mkt Cap | Op Margin |\n"
+            "| :--- | :---: | :---: |\n"
+            "| Oracle | — | 34.3% |\n"
+            "| Amazon | $2,750B | — | extra |\n",
+            encoding="utf-8",
+        )
+        result = run_review.review_run(sym)
+        codes = _codes(result)
+        assert "markdown_table_malformed" in codes
+        assert "markdown_table_sparse_cells" in codes
+
+        md_path.write_text(
+            "## Peer Comparison\n\n"
+            "| Company | Mkt Cap | Op Margin |\n"
+            "| :--- | :---: | :---: |\n"
+            "| Oracle | $500B | 34.3% |\n"
+            "| Amazon | $2,750B | 11.2% |\n",
+            encoding="utf-8",
+        )
+        clean_codes = _codes(run_review.review_run(sym))
+        assert "markdown_table_malformed" not in clean_codes
+        assert "markdown_table_sparse_cells" not in clean_codes

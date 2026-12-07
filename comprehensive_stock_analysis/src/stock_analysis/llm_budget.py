@@ -20,6 +20,7 @@ _logger = logging.getLogger(__name__)
 _lock = threading.Lock()
 _count = 0
 _limit: int = 0  # resolved lazily from settings on first use
+_token_limit: int = 0  # optional hard token cap (0 = disabled)
 _warned = False
 _aborted = False
 
@@ -52,14 +53,16 @@ def _resolve_limit() -> int:
 
 def reset(allowance_multiplier: int = 1) -> None:
     """Start a new budget window (call at the beginning of each analysis run)."""
-    global _count, _limit, _warned, _aborted
+    global _count, _limit, _token_limit, _warned, _aborted
     from .config.settings import settings
 
+    scale = max(1, allowance_multiplier)
     with _lock:
         _count = 0
         _warned = False
         _aborted = False
-        _limit = settings.max_llm_calls_per_run * max(1, allowance_multiplier)
+        _limit = settings.max_llm_calls_per_run * scale
+        _token_limit = settings.max_llm_tokens_per_run * scale
     _logger.info("[llm-budget] reset — limit=%d calls", _limit)
 
 
@@ -76,8 +79,18 @@ def check_and_increment() -> None:
         if _aborted:
             raise AnalysisAbortedError("analysis aborted by user")
         limit = _resolve_limit()
+        token_limit = _token_limit
         _count += 1
         count = _count
+    if token_limit > 0:
+        from . import token_meter
+
+        used_tokens = token_meter.snapshot()["total_tokens"]
+        if used_tokens >= token_limit:
+            raise LLMBudgetExceededError(
+                f"LLM token budget exhausted ({used_tokens} / {token_limit} tokens). "
+                f"Raise MAX_LLM_TOKENS_PER_RUN if this run is legitimately larger."
+            )
     if count > limit:
         raise LLMBudgetExceededError(
             f"LLM call budget exhausted ({limit} calls this run). This is a "

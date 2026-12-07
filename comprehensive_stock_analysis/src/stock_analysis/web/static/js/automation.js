@@ -1,5 +1,6 @@
 // Automation view: scheduled re-analysis + alert rules CRUD.
 import { $, el, fetchJSON } from "./util.js";
+import { toast, mountEmptyState } from "./ui.js";
 
 const CRON_PRESETS = [
   { label: "Daily at 6pm (weekdays)", value: "0 18 * * 1-5" },
@@ -55,7 +56,13 @@ async function loadSchedules() {
   try {
     items = await fetchJSON("/api/schedules");
   } catch (_) { items = []; }
-  $("#schedule-empty").classList.toggle("hidden", items.length > 0);
+  const empty = $("#schedule-empty");
+  mountEmptyState(empty, {
+    icon: "ic-bolt",
+    title: "No schedules yet",
+    subtitle: "Set a recurring cron schedule above to keep your watchlist or key symbols fresh.",
+  });
+  empty.classList.toggle("hidden", items.length > 0);
   items.forEach((s) => body.append(scheduleRow(s)));
 }
 
@@ -90,17 +97,19 @@ async function onCreateSchedule(ev) {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
     });
     $("#schedule-symbol").value = "";
+    toast(`Schedule added for ${payload.target}`, { tone: "success" });
     await loadSchedules();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { tone: "error" });
   }
 }
 
 async function onToggleSchedule(id, enabled) {
   try {
     await fetchJSON(`/api/schedules/${id}/toggle?enabled=${enabled}`, { method: "POST" });
+    toast(enabled ? "Schedule enabled" : "Schedule paused", { tone: "info" });
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { tone: "error" });
   }
   await loadSchedules();
 }
@@ -108,6 +117,7 @@ async function onToggleSchedule(id, enabled) {
 async function onDeleteSchedule(id) {
   try {
     await fetchJSON(`/api/schedules/${id}`, { method: "DELETE" });
+    toast("Schedule deleted", { tone: "info" });
   } catch (err) { /* 204 has no body — fetchJSON's .json() no-ops safely */ }
   await loadSchedules();
 }
@@ -136,7 +146,13 @@ async function loadRules() {
   try {
     items = await fetchJSON("/api/rules");
   } catch (_) { items = []; }
-  $("#rule-empty").classList.toggle("hidden", items.length > 0);
+  const empty = $("#rule-empty");
+  mountEmptyState(empty, {
+    icon: "ic-bell",
+    title: "No alert rules yet",
+    subtitle: "Create a price, earnings, or recommendation alert rule above.",
+  });
+  empty.classList.toggle("hidden", items.length > 0);
   items.forEach((r) => body.append(ruleRow(r)));
 }
 
@@ -173,17 +189,19 @@ async function onCreateRule(ev) {
     });
     $("#rule-symbol").value = "";
     $("#rule-threshold").value = "";
+    toast(`Alert rule created for ${payload.symbol}`, { tone: "success" });
     await loadRules();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { tone: "error" });
   }
 }
 
 async function onToggleRule(id, enabled) {
   try {
     await fetchJSON(`/api/rules/${id}/toggle?enabled=${enabled}`, { method: "POST" });
+    toast(enabled ? "Alert rule enabled" : "Alert rule paused", { tone: "info" });
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { tone: "error" });
   }
   await loadRules();
 }
@@ -191,6 +209,7 @@ async function onToggleRule(id, enabled) {
 async function onDeleteRule(id) {
   try {
     await fetchJSON(`/api/rules/${id}`, { method: "DELETE" });
+    toast("Alert rule deleted", { tone: "info" });
   } catch (err) { /* 204 has no body */ }
   await loadRules();
 }

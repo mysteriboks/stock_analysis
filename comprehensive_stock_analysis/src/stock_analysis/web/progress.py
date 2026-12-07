@@ -15,7 +15,8 @@ coarse state the worker sets plus the live token counter; nothing breaks.
 
 import logging
 import threading
-from typing import Optional, Tuple
+import time
+from typing import Dict, Optional, Tuple
 
 _logger = logging.getLogger(__name__)
 
@@ -35,8 +36,19 @@ _STAGE_MAP = {
 }
 
 
+def _phase_for_fraction(fraction: float) -> str:
+    """Map progress fraction to one of the four UI stepper phases."""
+    if fraction < 0.20:
+        return "data"
+    if fraction < 0.80:
+        return "specialists"
+    if fraction < 0.92:
+        return "synthesis"
+    return "report"
+
+
 class StageTracker:
-    """Holds the current (stage label, 0–1 fraction) and latest activity line.
+    """Holds the current (stage label, 0–1 fraction), activity, and phase timers.
 
     ``set_stage`` is monotonic so an out-of-order event can never make the bar
     jump backwards.
@@ -47,12 +59,48 @@ class StageTracker:
         self.stage = "Starting…"
         self.progress = 0.03
         self.activity = ""
+        self._started_at = time.monotonic()
+        self._finished_at: Optional[float] = None
+        self._phase_elapsed: Dict[str, float] = {}
+        self._current_phase: Optional[str] = None
+        self._current_phase_started: Optional[float] = None
 
     def set_stage(self, label: str, fraction: float) -> None:
+        now = time.monotonic()
         with self._lock:
             if fraction >= self.progress:
                 self.stage = label
                 self.progress = fraction
+                phase = _phase_for_fraction(fraction)
+                if phase != self._current_phase:
+                    if (
+                        self._current_phase is not None
+                        and self._current_phase_started is not None
+                    ):
+                        prev = self._phase_elapsed.get(self._current_phase, 0.0)
+                        self._phase_elapsed[self._current_phase] = prev + max(
+                            0.0, now - self._current_phase_started
+                        )
+                    self._current_phase = phase
+                    self._current_phase_started = now
+
+    def finish(self) -> None:
+        """Stop all timers when the job ends so elapsed values freeze."""
+        now = time.monotonic()
+        with self._lock:
+            if self._finished_at is not None:
+                return
+            if (
+                self._current_phase is not None
+                and self._current_phase_started is not None
+            ):
+                prev = self._phase_elapsed.get(self._current_phase, 0.0)
+                self._phase_elapsed[self._current_phase] = prev + max(
+                    0.0, now - self._current_phase_started
+                )
+            self._current_phase = None
+            self._current_phase_started = None
+            self._finished_at = now
 
     def note(self, text: str) -> None:
         if text:
@@ -62,6 +110,25 @@ class StageTracker:
     def snapshot(self) -> Tuple[str, float]:
         with self._lock:
             return self.stage, self.progress
+
+    def timings(self) -> Tuple[float, Dict[str, float]]:
+        """Return (total_elapsed_s, per_phase_elapsed_s)."""
+        with self._lock:
+            end = (
+                self._finished_at if self._finished_at is not None else time.monotonic()
+            )
+            total = round(max(0.0, end - self._started_at), 1)
+            phases = {k: round(v, 1) for k, v in self._phase_elapsed.items()}
+            if (
+                self._finished_at is None
+                and self._current_phase is not None
+                and self._current_phase_started is not None
+            ):
+                cur = self._phase_elapsed.get(self._current_phase, 0.0) + max(
+                    0.0, end - self._current_phase_started
+                )
+                phases[self._current_phase] = round(cur, 1)
+            return total, phases
 
 
 def set_active(tracker: Optional[StageTracker]) -> None:

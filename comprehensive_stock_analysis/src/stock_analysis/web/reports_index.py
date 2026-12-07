@@ -6,12 +6,25 @@ failed) so the gallery can show the outcome even when a run produced no report.
 
 import json
 import logging
-from datetime import datetime
-from typing import Any, Dict, List, Optional
+import threading
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import _paths
 
 _logger = logging.getLogger(__name__)
+_index_lock = threading.Lock()
+_index_cache: Optional[Tuple[Any, List[Dict[str, Any]]]] = None
+
+
+def _stat_sig(path) -> Optional[Tuple[int, int]]:
+    try:
+        if path and path.exists():
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        pass
+    return None
 
 
 def _read_json(path) -> Dict[str, Any]:
@@ -106,7 +119,9 @@ def _analyzed_at(sym: str, status_data: Dict[str, Any]) -> Optional[str]:
         except OSError:
             pass
     return (
-        datetime.fromtimestamp(max(mtimes)).isoformat(timespec="seconds")
+        datetime.fromtimestamp(max(mtimes), tz=timezone.utc).isoformat(
+            timespec="seconds"
+        )
         if mtimes
         else None
     )
@@ -134,7 +149,7 @@ def write_run_status(
         return
     payload: Dict[str, Any] = {
         "status": status,
-        "finished_at": datetime.now().isoformat(timespec="seconds"),
+        "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     if review is not None:
         payload["review"] = review
@@ -184,7 +199,7 @@ def backfill_rec_history() -> int:
                 continue
             try:
                 mtime = path.stat().st_mtime
-                recorded_at = datetime.fromtimestamp(mtime).isoformat(
+                recorded_at = datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(
                     timespec="seconds"
                 )
             except OSError:
@@ -211,19 +226,37 @@ def list_reports() -> List[Dict[str, Any]]:
     A completed run has a viewable HTML report; aborted/failed runs may have no
     report but still appear with their status so the user sees what happened.
     """
+    global _index_cache
     root = _paths.reports_root()
-    items: List[Dict[str, Any]] = []
     if not root.exists():
-        return items
+        return []
 
+    dir_entries: List[Tuple[str, Any, Any, Any, Any]] = []
     for child in root.iterdir():
         if not child.is_dir():
             continue
         sym = _paths.safe_symbol(child.name)
         if not sym:
             continue
-        html = _paths.html_path(sym)
-        has_html = bool(html and html.exists())
+        dir_entries.append(
+            (
+                sym,
+                _stat_sig(_paths.html_path(sym)),
+                _stat_sig(_paths.status_path(sym)),
+                _stat_sig(_paths.chart_path(sym)),
+                _stat_sig(_paths.recommendation_path(sym)),
+            )
+        )
+    dir_entries.sort(key=lambda e: e[0])
+    signature = (str(root), tuple(dir_entries))
+
+    with _index_lock:
+        if _index_cache is not None and _index_cache[0] == signature:
+            return [dict(it) for it in _index_cache[1]]
+
+    items: List[Dict[str, Any]] = []
+    for sym, html_sig, _, _, _ in dir_entries:
+        has_html = html_sig is not None
         status_data = _read_json(_paths.status_path(sym))
         status = status_data.get("status")
         # Show a symbol only if it has a viewable report, or a non-completed
@@ -290,4 +323,6 @@ def list_reports() -> List[Dict[str, Any]]:
         )
 
     items.sort(key=lambda it: it.get("mtime") or "", reverse=True)
+    with _index_lock:
+        _index_cache = (signature, [dict(it) for it in items])
     return items

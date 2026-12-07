@@ -1,21 +1,56 @@
 // History gallery: cards with sparkline + refresh, click → report view.
 import { $, el, fetchJSON, fmtNum, fmtCompact, fmtMoney, badgeClass, navigate, sparkline, theme } from "./util.js";
 import { refreshSymbol } from "./analyze.js";
+import { openCompareWith } from "./compare.js";
+import { mountEmptyState, skeletonCards } from "./ui.js";
 
 let items = [];
+let verdictFilter = "all";
+
+const FILTERS = [
+  { key: "all", label: "All", match: () => true },
+  { key: "buy", label: "Buy", match: (it) => (it.recommendation || "").toLowerCase().includes("buy") },
+  { key: "hold", label: "Hold", match: (it) => (it.recommendation || "").toLowerCase().includes("hold") },
+  { key: "sell", label: "Sell", match: (it) => (it.recommendation || "").toLowerCase().includes("sell") },
+  { key: "etf", label: "ETF", match: (it) => it.asset_type === "etf" },
+];
+
+function renderChips() {
+  const host = $("#history-verdict-chips");
+  if (!host) return;
+  host.innerHTML = "";
+  if (!items.length) return;
+  for (const f of FILTERS) {
+    const count = items.filter(f.match).length;
+    if (f.key !== "all" && count === 0) continue;
+    host.append(el("button", {
+      type: "button",
+      class: "chip-btn" + (verdictFilter === f.key ? " is-active" : ""),
+      onclick: () => { verdictFilter = f.key; renderChips(); render(); },
+    }, f.label, el("span", { class: "cnt num" }, String(count))));
+  }
+}
 
 export async function loadHistory() {
   const grid = $("#history-grid");
   const empty = $("#history-empty");
   empty.classList.add("hidden");
   grid.innerHTML = "";
-  for (let i = 0; i < 4; i++) grid.append(el("div", { class: "skeleton sk-card" }));
+  grid.append(skeletonCards(4));
   try {
     items = (await fetchJSON("/api/history")).items || [];
   } catch (_) { items = []; }
   $("#history-filter").oninput = render;
   $("#history-sort").onchange = render;
+  renderChips();
   render();
+  mountEmptyState(empty, {
+    icon: "ic-chart",
+    title: "No analyses yet",
+    subtitle: "Run your first stock or ETF analysis to populate the gallery.",
+    actionLabel: "Run first analysis",
+    onAction: () => navigate("#/new"),
+  });
   empty.classList.toggle("hidden", items.length > 0);
 }
 
@@ -30,9 +65,11 @@ function render() {
   const grid = $("#history-grid");
   const q = ($("#history-filter").value || "").toLowerCase();
   const sortKey = $("#history-sort").value || "newest";
+  const activeFilter = FILTERS.find((f) => f.key === verdictFilter) || FILTERS[0];
   grid.innerHTML = "";
   items
-    .filter((it) => !q || it.symbol.toLowerCase().includes(q) || (it.sector || "").toLowerCase().includes(q))
+    .filter(activeFilter.match)
+    .filter((it) => !q || it.symbol.toLowerCase().includes(q) || (it.sector || "").toLowerCase().includes(q) || (it.name || "").toLowerCase().includes(q))
     .slice()
     .sort(SORTERS[sortKey] || SORTERS.newest)
     .forEach((it) => grid.append(card(it)));
@@ -81,7 +118,7 @@ function card(it) {
     completed ? recClass(it.recommendation) : "", incomplete ? "is-incomplete" : ""];
   const node = el("div", { class: classes.filter(Boolean).join(" ") }, el("div", { class: "accent-rail" }));
   if (viewable) node.addEventListener("click", (e) => {
-    if (!e.target.closest(".btn-refresh")) navigate(`#/report/${it.symbol}`);
+    if (!e.target.closest(".rc-quick-actions")) navigate(`#/report/${it.symbol}`);
   });
 
   // Why "Incomplete output" replaces the rating badge rather than sitting next
@@ -158,13 +195,20 @@ function card(it) {
   const canResume = incomplete || it.status === "aborted" || it.status === "failed";
   node.append(el("div", { class: "rc-foot" },
     el("span", { class: "when" }, it.mtime ? it.mtime.replace("T", " ") : "—"),
-    el("button", { class: "btn btn-ghost btn-sm btn-refresh",
-      title: canResume
-        ? "Resume — reuse the stages that finished, re-run only what is missing"
-        : "Re-run with fresh data",
-      onclick: () => refreshSymbol(it.symbol, it.asset_type, canResume) },
-      el("span", { class: "ic" }, refreshIcon()),
-      canResume ? "Resume" : "Refresh")));
+    el("div", { class: "rc-quick-actions" },
+      el("button", {
+        type: "button",
+        class: "btn btn-ghost btn-xs",
+        title: `Compare ${it.symbol}`,
+        onclick: (e) => { e.stopPropagation(); openCompareWith(it.symbol); },
+      }, "Compare"),
+      el("button", { class: "btn btn-ghost btn-xs btn-refresh",
+        title: canResume
+          ? "Resume — reuse the stages that finished, re-run only what is missing"
+          : "Re-run with fresh data",
+        onclick: (e) => { e.stopPropagation(); refreshSymbol(it.symbol, it.asset_type, canResume); } },
+        el("span", { class: "ic" }, refreshIcon()),
+        canResume ? "Resume" : "Refresh"))));
   return node;
 }
 
@@ -201,3 +245,9 @@ function pctEl(v) {
   const x = v * 100;
   return el("span", { class: "num " + (x >= 0 ? "pos" : "neg") }, (x >= 0 ? "+" : "") + fmtNum(x, 2) + "%");
 }
+
+window.addEventListener("themechange", () => {
+  if ($("#view-history")?.classList.contains("is-active") && items.length) {
+    render();
+  }
+});

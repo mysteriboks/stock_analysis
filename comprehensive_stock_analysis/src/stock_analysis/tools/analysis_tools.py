@@ -78,6 +78,12 @@ def _parse_dict(value, default=None):
     return default
 
 
+def _num_or(mapping: Dict[str, Any], key: str, default: float = 0.0) -> float:
+    """Return mapping[key] as float, falling back to *default* only when None."""
+    val = mapping.get(key)
+    return default if val is None else val
+
+
 class TechnicalAnalysisTool(BaseTool):
     """Tool for technical analysis of stocks."""
 
@@ -969,7 +975,7 @@ class ValuationTool(BaseTool):
         try:
             fundamental_data = _parse_dict(fundamental_data)
             market_data = _parse_dict(market_data)
-            current_price = market_data.get("current_price") or 0
+            current_price = _num_or(market_data, "current_price", 0.0)
 
             # DCF Valuation
             dcf_valuation = self._dcf_valuation(fundamental_data)
@@ -1001,8 +1007,8 @@ class ValuationTool(BaseTool):
     def _dcf_valuation(self, fundamental_data: Dict[str, Any]) -> Dict[str, Any]:
         """DCF valuation analysis."""
         # Simplified DCF calculation
-        current_earnings = fundamental_data.get("net_income") or 0
-        growth_rate = fundamental_data.get("earnings_growth") or 0.05  # Default 5%
+        current_earnings = _num_or(fundamental_data, "net_income", 0.0)
+        growth_rate = _num_or(fundamental_data, "earnings_growth", 0.05)  # Default 5%
         discount_rate = 0.10  # Default 10%
 
         if current_earnings <= 0:
@@ -1041,8 +1047,8 @@ class ValuationTool(BaseTool):
         industry_pe: float = 15.0,
     ) -> Dict[str, Any]:
         """Comparable valuation analysis."""
-        current_price = market_data.get("current_price") or 0
-        pe_ratio = fundamental_data.get("pe_ratio") or 0
+        current_price = _num_or(market_data, "current_price", 0.0)
+        pe_ratio = _num_or(fundamental_data, "pe_ratio", 0.0)
 
         if pe_ratio <= 0:
             return {
@@ -1064,8 +1070,8 @@ class ValuationTool(BaseTool):
         self, fundamental_data: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Asset-based valuation analysis."""
-        total_assets = fundamental_data.get("total_assets") or 0
-        total_liabilities = fundamental_data.get("total_liabilities") or 0
+        total_assets = _num_or(fundamental_data, "total_assets", 0.0)
+        total_liabilities = _num_or(fundamental_data, "total_liabilities", 0.0)
 
         if total_assets <= 0:
             return {
@@ -1097,11 +1103,11 @@ class ValuationTool(BaseTool):
         """Calculate overall valuation."""
         valuations = []
 
-        if dcf_valuation.get("intrinsic_value"):
+        if dcf_valuation.get("intrinsic_value") is not None:
             valuations.append(dcf_valuation["intrinsic_value"])
-        if comparable_valuation.get("intrinsic_value"):
+        if comparable_valuation.get("intrinsic_value") is not None:
             valuations.append(comparable_valuation["intrinsic_value"])
-        if asset_valuation.get("intrinsic_value"):
+        if asset_valuation.get("intrinsic_value") is not None:
             valuations.append(asset_valuation["intrinsic_value"])
 
         if not valuations:
@@ -1182,8 +1188,15 @@ class ComparisonTool(BaseTool):
         self, stock_data: Dict[str, Any], industry_data: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Compare against industry averages."""
-        stock_pe = stock_data.get("pe_ratio") or 0
-        industry_pe = industry_data.get("pe_ratio_avg") or 0
+        stock_pe = stock_data.get("pe_ratio")
+        industry_pe = industry_data.get("pe_ratio_avg")
+        if stock_pe is None or industry_pe is None:
+            return {
+                "pe_comparison": "insufficient_data",
+                "stock_pe": stock_pe,
+                "industry_pe": industry_pe,
+                "pe_difference": None,
+            }
 
         pe_comparison = (
             "above"

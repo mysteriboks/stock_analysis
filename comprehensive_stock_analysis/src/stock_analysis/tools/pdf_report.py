@@ -282,6 +282,11 @@ _RISK_KEY = [
         "Realistic scenarios break the thesis, or volatility and drawdown run "
         "well above the market.",
     ),
+    (
+        "Very High",
+        "Severe balance-sheet, concentration, funding, or execution risks "
+        "create wide dispersion in outcomes and substantial downside risk.",
+    ),
 ]
 
 _CONFIDENCE_KEY = [
@@ -450,7 +455,7 @@ def _forecast_table(model: ReportModel) -> str:
         label = (
             "Illustrative value from this forecast"
             if model.target is None
-            else "Value from this forecast"
+            else "Exit-multiple cross-check (unblended)"
         )
         out.append(
             f"\n*{label}: {amount} a share* — "
@@ -471,6 +476,23 @@ def _forecast_table(model: ReportModel) -> str:
     if identity:
         out.append(f"\n#text(7.5pt, fill: muted)[{_inline(identity)}]\n")
     return "".join(out)
+
+
+def _section_table(
+    title: str,
+    headers: Sequence[str],
+    rows: Sequence[Sequence[str]],
+    note: str = "",
+) -> str:
+    """Render a section heading, Typst table, and optional muted footnote."""
+    if not rows:
+        return ""
+    body = f"\n== {_inline(title)}\n\n" + _table(
+        [list(headers)] + [list(r) for r in rows]
+    )
+    if note:
+        body += f"\n#text(7.5pt, fill: muted)[{_inline(note)}]\n"
+    return body
 
 
 def _peer_table(model: ReportModel) -> str:
@@ -554,9 +576,14 @@ def _appendix(model: ReportModel) -> str:
                 ]
             )
         )
-        method = str(scen[0].get("method") or "").strip()
+        method = model.valuation_method_note
         if method:
             parts.append(f"\nMethod: {_esc(method)}.\n")
+        identity = model.valuation_identity_line
+        if identity and (
+            model.matched_dcf_scenario is not None or model.target_bridge_required
+        ):
+            parts.append(f"\n#text(8pt, fill: muted)[{_inline(identity)}]\n")
         if model.target_reconciles is False:
             # Stated plainly rather than buried: the reader is entitled to know
             # the target is not what this model alone would produce.
@@ -674,6 +701,7 @@ def build_typst_source(
     # section, so it appeared twice — once on page 1 and again at the top of
     # page 2.
     used: set = {"relative"} if "relative" in charts else set()
+    used_tables: set = set()
     for title, body in model.sections:
         src.append(f"\n= {_inline(title)}\n\n")
         src.append(markdown_to_typst(body))
@@ -684,14 +712,48 @@ def build_typst_source(
             # Tied to the section, not to the chart. Nested under the football
             # exhibit it disappeared whenever that chart could not be drawn —
             # exactly the case where the target is least anchored.
-            src.append(
-                '\n#block(fill: rgb("#fff7ed"), inset: 8pt, radius: 3pt, '
-                "width: 100%)[#text(8.5pt)[*Target reconciliation.* The "
-                "published target does not follow from the "
-                "discounted-cash-flow work above. Treat it as a judgement "
-                "about multiple or execution rather than an output of the "
-                "model.]]\n"
-            )
+            matched = model.matched_dcf_scenario
+            if matched is not None:
+                scen_label = matched[0].lower()
+                tgt_s = _esc(f"${model.target:,.2f}")
+                base_val = model._base_case_value
+                base_note = (
+                    f" (base-case DCF {_esc(f'${base_val:,.2f}')})"
+                    if (scen_label != "base" and base_val is not None)
+                    else ""
+                )
+                if model.crosscheck_value is not None:
+                    direction = (
+                        "higher" if (model.crosscheck_gap_pct or 0) > 0 else "lower"
+                    )
+                    cc_s = _esc(f"${model.crosscheck_value:,.2f}")
+                    gap_s = f"{model.crosscheck_gap_pct:+.1f}%"
+                    src.append(
+                        '\n#block(fill: rgb("#fff7ed"), inset: 8pt, radius: 3pt, '
+                        "width: 100%)[#text(8.5pt)[*Valuation cross-check.* The "
+                        f"published target ({tgt_s}) equals the {scen_label}-case "
+                        f"unlevered FCF DCF (weight 1.0){base_note}. The three-year "
+                        f"exit-multiple cross-check ({cc_s}, {gap_s}) is {direction} "
+                        "because it capitalises projected terminal operating income "
+                        "(before capital expenditure) at the current EV/EBIT multiple "
+                        "rather than discounting near-term free cash flow.]]\n"
+                    )
+                else:
+                    src.append(
+                        '\n#block(fill: rgb("#fff7ed"), inset: 8pt, radius: 3pt, '
+                        "width: 100%)[#text(8.5pt)[*Valuation basis.* The "
+                        f"published target ({tgt_s}) equals the {scen_label}-case "
+                        f"unlevered FCF DCF (weight 1.0){base_note}.]]\n"
+                    )
+            else:
+                src.append(
+                    '\n#block(fill: rgb("#fff7ed"), inset: 8pt, radius: 3pt, '
+                    "width: 100%)[#text(8.5pt)[*Target reconciliation.* The "
+                    "published target does not follow from the "
+                    "discounted-cash-flow work above. Treat it as a judgement "
+                    "about multiple or execution rather than an output of the "
+                    "model.]]\n"
+                )
         for keyword, exhibit in _EXHIBIT_FOR:
             if keyword in low and exhibit in charts and exhibit not in used:
                 used.add(exhibit)
@@ -704,10 +766,48 @@ def build_typst_source(
                 src.append(
                     f'\n#figure(image("{charts[exhibit]}", width: 100%){tail})\n'
                 )
-                if exhibit == "football":
-                    src.append(_forecast_table(model))
-                    src.append(_peer_table(model))
                 break
+
+        if ("financial" in low or "performance" in low) and "fin" not in used_tables:
+            used_tables.add("fin")
+            src.append(
+                _section_table(
+                    "Historical Financial & Cash-Flow Summary",
+                    *model.financial_summary_table(),
+                )
+            )
+        elif ("ownership" in low or "capital" in low) and "cap" not in used_tables:
+            used_tables.add("cap")
+            src.append(
+                _section_table(
+                    "Cash Generation & Capital Returns",
+                    *model.capital_return_table(),
+                )
+            )
+        elif ("sentiment" in low or "positioning" in low) and "pos" not in used_tables:
+            used_tables.add("pos")
+            src.append(
+                _section_table(
+                    "Street Positioning & Upcoming Catalysts",
+                    *model.positioning_catalysts_table(),
+                )
+            )
+        elif (
+            "valuation" in low or "recommendation" in low
+        ) and "val" not in used_tables:
+            used_tables.add("val")
+            src.append(_forecast_table(model))
+            src.append(
+                _section_table(
+                    "DCF Sensitivity (Implied Value / Share)",
+                    *model.dcf_sensitivity_table(),
+                    note=(
+                        "Base-case assumptions marked (base); two-stage "
+                        "unlevered FCF DCF."
+                    ),
+                )
+            )
+            src.append(_peer_table(model))
 
     # Anything the narrative gave no home to still belongs in the document.
     leftovers = [n for n in charts if n not in used and n != "relative"]
