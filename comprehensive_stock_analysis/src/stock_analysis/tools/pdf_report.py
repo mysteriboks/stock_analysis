@@ -292,6 +292,11 @@ _RISK_KEY = [
         "Realistic scenarios break the thesis, or volatility and drawdown run "
         "well above the market.",
     ),
+    (
+        "Very High",
+        "Severe balance-sheet, concentration, funding, or execution risks "
+        "create wide dispersion in outcomes and substantial downside risk.",
+    ),
 ]
 
 _CONFIDENCE_KEY = [

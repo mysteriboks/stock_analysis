@@ -32,6 +32,8 @@ _MAX_MARGIN_EXPANSION_PPT = 1.5
 # average rather than continue forever — Amazon's capex ran 18.4% of revenue in
 # FY2025 against a three-year average of 13.5%.
 _CAPEX_REVERSION = 0.5
+_HIGH_CAPEX_INTENSITY_PCT = 25.0
+_MAX_SCALE_CAPEX_TARGET_PCT = 50.0
 
 # Growth beyond the consensus horizon fades toward the terminal rate.
 _YEAR3_FADE = 0.7
@@ -98,6 +100,22 @@ def build_forecast(
             return {}
         ocf_margin = ocf_margins[-1]
         capex_now, capex_avg = capex_intensity[-1], _avg(capex_intensity)
+        if capex_avg is None:
+            capex_target = capex_now
+        elif capex_now > _HIGH_CAPEX_INTENSITY_PCT:
+            # High-capex names already decelerating from extreme pre-scale
+            # startup years (e.g. >1,000% of revenue) must continue fading
+            # downward as revenue scales rather than reverting upward toward the
+            # historical mean.
+            capex_target = (
+                capex_avg
+                if capex_avg < capex_now
+                else min(capex_now * 0.5, _MAX_SCALE_CAPEX_TARGET_PCT)
+            )
+        else:
+            capex_target = min(
+                capex_avg, max(capex_now * 1.5, _HIGH_CAPEX_INTENSITY_PCT)
+            )
 
         # Revenue: consensus where it exists, then a faded extrapolation.
         est = revenue_estimates or {}
@@ -128,8 +146,8 @@ def build_forecast(
         base_year = int(str(latest)[:4])
         for i, rev in enumerate(path, start=1):
             margin = base_margin + step * i
-            # Capital intensity reverts toward its own recent average.
-            intensity = capex_now + (capex_avg - capex_now) * (
+            # Capital intensity fades toward its bounded target.
+            intensity = capex_now + (capex_target - capex_now) * (
                 _CAPEX_REVERSION * i / years
             )
             ocf = rev * ocf_margin / 100
@@ -162,7 +180,7 @@ def build_forecast(
                 "margin_change_ppt_per_year": round(step, 2),
                 "operating_cf_margin_pct": round(ocf_margin, 1),
                 "capex_pct_now": round(capex_now, 1),
-                "capex_pct_reverting_to": round(capex_avg or capex_now, 1),
+                "capex_pct_reverting_to": round(capex_target, 1),
             },
         }
     except Exception as exc:  # pragma: no cover - defensive

@@ -853,6 +853,11 @@ def _key_metrics(
                 if (v := _num(info.get("operatingMargins"))) is not None
                 else None
             ),
+            "gross_margin_pct": (
+                round(v * 100, 1)
+                if (v := _num(info.get("grossMargins"))) is not None
+                else None
+            ),
             # The three multiples a reviewer specifically asked for and which
             # nothing computed, so the models asserted them from their own
             # knowledge instead — right for IBM as it happens (16.8x), but
@@ -1175,6 +1180,19 @@ def wacc_pct(
     return round((e * cost_equity + d * cost_debt_after_tax) / (e + d), 2)
 
 
+def effective_wacc_pct(
+    base_wacc_pct: Optional[float], terminal_pct: float = 2.5
+) -> float:
+    """Resolve Base WACC floored at ``terminal_pct + _MIN_WACC_TERMINAL_SPREAD_PCT``.
+
+    Applying the spread guard here keeps the scenario table, sensitivity grid,
+    and exit-multiple cross-check anchored to one identical base discount rate.
+    """
+    wacc = float(base_wacc_pct) if base_wacc_pct else 9.0
+    min_disc = terminal_pct + _MIN_WACC_TERMINAL_SPREAD_PCT
+    return round(max(wacc, min_disc), 2)
+
+
 def fcf_dcf_scenarios(
     fcf_m: Optional[float],
     shares_m: Optional[float],
@@ -1217,15 +1235,8 @@ def fcf_dcf_scenarios(
         )
         return []
     g0 = max(_MIN_DCF_GROWTH_PCT, min(g0, _MAX_DCF_GROWTH_PCT))
-    wacc = float(base_wacc_pct) if base_wacc_pct else 9.0
-
-    # A Gordon terminal value is 1/(WACC - g), so a narrow spread explodes it:
-    # a low-beta name discounting at 6.9% against 2.5% terminal growth implies a
-    # ~23x exit multiple and a base case 38% above the traded price. Requiring at
-    # least MIN_SPREAD between the two caps the implied terminal multiple near
-    # 20x, which keeps the model honest about how much of the value is a
-    # residual guess rather than forecast cash.
     min_disc = terminal_pct + _MIN_WACC_TERMINAL_SPREAD_PCT
+    wacc = effective_wacc_pct(base_wacc_pct, terminal_pct)
 
     # Spread in percentage *points*, not as a multiple. Scaling by 0.4x/1.4x
     # inverts the moment growth is negative — bear becomes the least-negative
@@ -1299,10 +1310,17 @@ def fcf_dcf_sensitivity(
     if not _USABLE_DCF_GROWTH_PCT[0] <= g0 <= _USABLE_DCF_GROWTH_PCT[1]:
         return {}
     g0 = max(_MIN_DCF_GROWTH_PCT, min(g0, _MAX_DCF_GROWTH_PCT))
-    wacc = float(base_wacc_pct) if base_wacc_pct else 9.0
+    min_disc = terminal_pct + _MIN_WACC_TERMINAL_SPREAD_PCT
+    wacc = effective_wacc_pct(base_wacc_pct, terminal_pct)
 
-    # ±2pp around each axis; odd counts keep the base case at the centre.
-    discounts = [wacc - 2.0, wacc, wacc + 2.0]
+    # Keep all 3 rows strictly >= min_disc and distinct so the Gordon-spread
+    # floor never collapses two rows to identical valuations.
+    if wacc - 2.0 >= min_disc:
+        discounts = [wacc - 2.0, wacc, wacc + 2.0]
+    elif wacc - 1.0 >= min_disc:
+        discounts = [wacc - 1.0, wacc, wacc + 1.0]
+    else:
+        discounts = [wacc, wacc + 1.0, wacc + 2.0]
     growths = [g0 - 2.0, g0, g0 + 2.0]
 
     grid: List[List[Optional[float]]] = []
