@@ -342,6 +342,21 @@ class ReportModel:
         if t is None:
             return ""
         base = self._base_case_value
+        c = self.crosscheck_value
+        gap = self.crosscheck_gap_pct
+        if base is None and c is not None:
+            if abs(t - c) / t < 0.005:
+                return (
+                    f"Target ${t:,.2f} = three-year forecast valuation "
+                    f"(${c:,.2f}; DCF not applicable with negative FCF)."
+                )
+            pct = abs((t / c - 1.0) * 100.0)
+            direction = "discount" if t < c else "premium"
+            return (
+                f"Target ${t:,.2f} reflects a {pct:.0f}% {direction} to the "
+                f"three-year forecast valuation of ${c:,.2f} "
+                "(DCF not applicable with negative FCF)."
+            )
         if base is not None and abs(t - base) / t < 0.005:
             line = f"Target ${t:,.2f} = base-case DCF (${base:,.2f}, weight 1.0)."
         else:
@@ -351,8 +366,6 @@ class ReportModel:
                 if base is not None
                 else f"Target ${t:,.2f} (no base-case DCF produced)."
             )
-        c = self.crosscheck_value
-        gap = self.crosscheck_gap_pct
         if c is not None and gap is not None:
             line += f" Exit-multiple cross-check ${c:,.2f} ({gap:+.1f}%)."
         return line
@@ -478,7 +491,11 @@ class ReportModel:
             # squeezed into a one-line box beside "$20.1B". Keep the duration;
             # the qualification already prints with the rating on the cover
             # and in the appendix's horizon note.
-            duration = re.split(r"[;—–(]", horizon, maxsplit=1)[0].strip().rstrip(".")
+            duration = (
+                re.split(r"(?:[;(]|\s+[—–]\s+)", horizon, maxsplit=1)[0]
+                .strip()
+                .rstrip(".")
+            )
             tiles.append(("Horizon", duration or horizon))
         risk = str(self.rec.get("risk_level") or "").strip()
         if risk:

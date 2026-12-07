@@ -13,6 +13,7 @@ their reads/writes from blocking each other.
 
 import json
 import sqlite3
+import statistics
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -488,6 +489,32 @@ def mark_orphaned_running() -> int:
         )
         conn.commit()
         return cursor.rowcount
+
+
+def median_job_duration_seconds(
+    depth: str, resume: bool = False, limit: int = 20
+) -> Optional[float]:
+    """Median runtime in seconds of recent completed jobs with the same depth/resume."""
+    _ensure()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT started_at, finished_at FROM jobs "
+            "WHERE state = 'completed' AND depth = ? AND resume = ? "
+            "AND started_at IS NOT NULL AND finished_at IS NOT NULL "
+            "ORDER BY finished_at DESC LIMIT ?",
+            (depth, 1 if resume else 0, limit),
+        ).fetchall()
+    durations: List[float] = []
+    for row in rows:
+        try:
+            start = datetime.fromisoformat(row["started_at"])
+            end = datetime.fromisoformat(row["finished_at"])
+            dur = (end - start).total_seconds()
+            if 10.0 <= dur <= 3600.0:
+                durations.append(dur)
+        except (TypeError, ValueError):
+            continue
+    return float(statistics.median(durations)) if durations else None
 
 
 # ── Recommendation history ───────────────────────────────────────────────────

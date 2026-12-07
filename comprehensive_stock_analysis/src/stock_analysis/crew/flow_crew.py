@@ -9,7 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from crewai import Crew, Process, Task
 from crewai.flow.flow import Flow, listen, or_, router, start
@@ -247,6 +247,81 @@ def _narrative_guardrail(output: Any) -> Tuple[bool, Any]:
         "markdown, beginning with '## Investment Thesis' and containing all "
         "required '## ' sections — not a summary of what you did.",
     )
+
+
+def _extract_recommendation_dict(output: Any) -> Optional[Dict[str, Any]]:
+    """Extract a recommendation mapping from a CrewAI TaskOutput or raw JSON."""
+    pyd = getattr(output, "pydantic", None)
+    if pyd is not None and hasattr(pyd, "model_dump"):
+        data = pyd.model_dump()
+        if isinstance(data, dict):
+            return data
+    jdict = getattr(output, "json_dict", None)
+    if isinstance(jdict, dict):
+        return jdict
+    if isinstance(output, dict):
+        return output
+    raw = _strip_md_fences(str(getattr(output, "raw", output) or ""))
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _make_recommendation_guardrail(
+    current_price: Optional[float],
+) -> Callable[[Any], Tuple[bool, Any]]:
+    """Build a Task guardrail verifying target price agrees with rating and tape."""
+
+    def _guardrail(output: Any) -> Tuple[bool, Any]:
+        passthru = "" if output is None else output
+        if current_price is None or current_price <= 0:
+            return (True, passthru)
+        rec = _extract_recommendation_dict(output)
+        if not rec:
+            return (True, passthru)
+        raw_target = rec.get("target_price")
+        if raw_target is None:
+            return (True, passthru)
+        try:
+            target_f = float(raw_target)
+        except (TypeError, ValueError):
+            return (True, passthru)
+        if target_f <= 0:
+            return (True, passthru)
+
+        ratio = target_f / current_price
+        implied = (ratio - 1.0) * 100.0
+        if not (0.4 <= ratio <= 3.0):
+            return (
+                False,
+                f"target_price {target_f:.2f} vs current_price {current_price:.2f} "
+                f"implies {implied:+.0f}%, outside the plausible 0.4x-3.0x range. "
+                "Re-check share count, units, or valuation math and emit a "
+                "plausible target_price.",
+            )
+
+        rating = str(rec.get("recommendation") or "").upper().replace(" ", "_")
+        contradiction = (
+            ("BUY" in rating and implied < -10)
+            or ("SELL" in rating and implied > 10)
+            or (rating == "HOLD" and abs(implied) > 25)
+        )
+        if contradiction:
+            return (
+                False,
+                f"Rating/target contradiction: {rating} with target_price "
+                f"{target_f:.2f} vs current_price {current_price:.2f} implies "
+                f"{implied:+.0f}%. Rules: HOLD must imply within ±25% of current "
+                "price, BUY cannot imply below -10%, and SELL cannot imply above "
+                "+10%. Either update your recommendation rating to match this "
+                "upside/downside or apply an explicit valuation discount/haircut "
+                "so target_price and reasoning agree with the rating.",
+            )
+        return (True, passthru)
+
+    return _guardrail
 
 
 def _result_str(result: Any) -> str:
@@ -2084,12 +2159,21 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         # on the global model; on the global model itself it isn't.
         specialized = self._advisor_on_specialized_model(agent)
         rec = self._prompts["recommendation"]
+        snap_price = (self.state.snapshot or {}).get("price")
+        try:
+            current_price: Optional[float] = (
+                float(snap_price) if snap_price is not None else None
+            )
+        except (TypeError, ValueError):
+            current_price = None
         t = Task(
             name="Investment Recommendation",
             description=self._with_prose_rules(self._desc_for("recommendation")),
             expected_output=rec["expected_output"],
             agent=agent,
             output_pydantic=InvestmentRecommendation,
+            guardrail=_make_recommendation_guardrail(current_price),
+            guardrail_max_retries=2,
         )
         inputs = dict(
             self._inputs(),
@@ -2230,6 +2314,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         if narrative.count("## ") >= 3:
             self.state.report = narrative
             _write_report_file(sym, f"{sym}_comprehensive_report.md", narrative)
+            self._self_review_and_repair(agent)
         else:
             if last_exc is not None:
                 self.state.degradations.append(
@@ -2249,6 +2334,86 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             self.state.report = narrative
 
         self._render_html()
+
+    def _self_review_and_repair(self, agent: Any) -> None:
+        """Audit the draft report pre-publish; run one surgical repair if needed.
+
+        Clean drafts cost zero extra LLM calls. When deterministic checks flag a
+        numeric contradiction or prompt leak, a single editing pass fixes it before
+        HTML/PDF rendering.
+        """
+        from .. import llm_budget
+        from ..tools.self_review import audit_report_draft
+
+        sym = self.state.symbol
+        if llm_budget.aborted() or not self.state.report:
+            return
+        try:
+            audit = audit_report_draft(sym, self.state.report)
+            issues = audit.get("issues") or []
+            if not issues:
+                _logger.info("[self-review] %s: passed cleanly (0 issues)", sym)
+                return
+
+            issues_text = "\n".join(
+                f"- [{i.get('severity', 'error')}] {i.get('code')}: {i.get('detail')}"
+                for i in issues
+            )
+            _logger.info(
+                "[self-review] %s: %d issue(s) found — running surgical repair",
+                sym,
+                len(issues),
+            )
+            sr = self._prompts["self_review"]
+            t = Task(
+                name="Report Self-Review",
+                description=self._with_prose_rules(sr["description"]),
+                expected_output=sr["expected_output"],
+                agent=agent,
+                guardrail=_narrative_guardrail,
+                guardrail_max_retries=1,
+                markdown=True,
+            )
+            repair_inputs = dict(
+                self._inputs(),
+                authoritative_facts=audit.get("authoritative_facts") or "",
+                self_review_issues=issues_text,
+                draft_report=self.state.report,
+            )
+            result = _run_crew([agent], [t], repair_inputs, category="self_review")
+            revised = _strip_md_fences(_result_str(result))
+            if revised.count("## ") >= 3:
+                post = audit_report_draft(sym, revised)
+                post_issues = post.get("issues") or []
+                if len(post_issues) < len(issues):
+                    self.state.report = revised
+                    _write_report_file(sym, f"{sym}_comprehensive_report.md", revised)
+                    _logger.info(
+                        "[self-review] %s: repaired (%d -> %d issue(s))",
+                        sym,
+                        len(issues),
+                        len(post_issues),
+                    )
+                else:
+                    _logger.warning(
+                        "[self-review] %s: repair did not reduce issues (%d -> %d); "
+                        "keeping original draft",
+                        sym,
+                        len(issues),
+                        len(post_issues),
+                    )
+            else:
+                _logger.warning(
+                    "[self-review] %s: repair output lacked structure; "
+                    "keeping original draft",
+                    sym,
+                )
+        except Exception as exc:
+            _logger.warning(
+                "[self-review] %s failed (%s) — keeping original draft",
+                sym,
+                exc,
+            )
 
     def _render_html(self) -> None:
         """Publish the HTML report. Deterministic — never done by the LLM."""

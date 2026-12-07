@@ -55,6 +55,16 @@ function incompleteDetail(degradations, review) {
   return lines.length ? "Not produced by this run:\n" + lines.join("\n") : "";
 }
 
+function isMissingIssue(issue) {
+  const code = (issue && issue.code) || "";
+  return (
+    code === "stage_degraded" ||
+    code.startsWith("missing_") ||
+    code.startsWith("empty_") ||
+    code.startsWith("stale_")
+  );
+}
+
 function recClass(rec) {
   const r = (rec || "").toLowerCase();
   return r.includes("buy") ? "buy" : r.includes("sell") ? "sell" : r.includes("hold") ? "hold" : "";
@@ -68,8 +78,10 @@ function card(it) {
   // checks the artifacts the tile needs. Either signal means the report on disk
   // is not whole, and the tile must say so instead of looking like a clean run.
   const degradations = it.degradations || [];
-  const reviewErrors = it.review && !it.review.ok ? (it.review.error_count || 0) : 0;
+  const errorIssues = ((it.review && it.review.issues) || []).filter((i) => i.severity === "error");
+  const reviewErrors = it.review && !it.review.ok ? (it.review.error_count || errorIssues.length || 0) : 0;
   const incomplete = completed && (degradations.length > 0 || reviewErrors > 0);
+  const hasMissing = degradations.length > 0 || errorIssues.some(isMissingIssue);
   const upside = it.target_price && it.current_price
     ? ((it.target_price - it.current_price) / it.current_price) * 100 : null;
   // Negative by construction (price sits at or below the 52w high), so it reads
@@ -91,7 +103,8 @@ function card(it) {
     ? statusBadge(it.status)
     : incomplete
       ? el("span", { class: "rec-badge badge-neutral badge-incomplete",
-          title: incompleteDetail(degradations, it.review) }, "Incomplete output")
+          title: incompleteDetail(degradations, it.review) },
+          hasMissing ? "Incomplete output" : "Review flagged")
       : (it.recommendation ? el("span", { class: "rec-badge " + badgeClass(it.recommendation) }, it.recommendation.toUpperCase()) : null);
   node.append(el("div", { class: "rc-head" },
     el("span", { class: "rc-sym" }, it.symbol),
@@ -145,10 +158,11 @@ function card(it) {
       parts.push(degradations.length + (degradations.length === 1 ? " stage" : " stages"));
     }
     if (reviewErrors) {
-      parts.push(reviewErrors + (reviewErrors === 1 ? " artifact" : " artifacts"));
+      const noun = hasMissing ? "artifact" : "check";
+      parts.push(reviewErrors + " " + noun + (reviewErrors === 1 ? "" : "s"));
     }
     node.append(el("div", { class: "rc-row rc-review", title: incompleteDetail(degradations, it.review) },
-      el("span", { class: "lbl warn" }, "⚠ Missing"),
+      el("span", { class: "lbl warn" }, hasMissing ? "⚠ Missing" : "⚠ Review"),
       el("span", { class: "num warn" }, parts.join(" · "))));
   }
 

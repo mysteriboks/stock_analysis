@@ -71,6 +71,10 @@ class JobState(BaseModel):
     created_at: Optional[str] = None
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
+    elapsed_seconds: float = 0.0
+    stage_timings: Dict[str, float] = Field(default_factory=dict)
+    estimated_total_seconds: Optional[float] = None
+    estimated_remaining_seconds: Optional[float] = None
 
 
 class AnalyzeResponse(BaseModel):

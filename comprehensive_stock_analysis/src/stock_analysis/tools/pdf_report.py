@@ -61,6 +61,9 @@ def _inline(text: str) -> str:
     # HTML copied from a tool response. The HTML report can render that; Typst
     # must receive plain text instead of exposing tags in the PDF.
     text = html.unescape(_HTML_TAG.sub("", str(text)))
+    # Bind em-dashes to the preceding word with NBSP so PDF line wrapping never
+    # strands "—" at the start of a line or clips spaces inconsistently.
+    text = re.sub(r"\s+—\s+", "\u00a0— ", text)
 
     def stash(rendered: str) -> str:
         tokens.append(rendered)
@@ -113,6 +116,7 @@ def _table(rows: Sequence[Sequence[str]], header: bool = True) -> str:
     return (
         "#table(\n"
         f"  columns: {col_spec},\n"
+        '  fill: (x, y) => if y == 0 { rgb("#f6f8fb") },\n'
         '  stroke: (x, y) => if y == 0 { (bottom: 0.6pt + rgb("#4a5a70")) }'
         ' else { (bottom: 0.3pt + rgb("#e6eaf1")) },\n'
         "  inset: (x: 5pt, y: 4pt),\n"
@@ -479,6 +483,25 @@ def _forecast_table(model: ReportModel) -> str:
     return "".join(out)
 
 
+_CORP_SUFFIX = re.compile(
+    r"(?:,\s*|\s+)(?:Inc\.?|Corp\.?|Corporation|Ltd\.?|Limited|Group|Holdings|"
+    r"Co\.?|PLC|N\.V\.?|S\.A\.?|AG|SE)\.?$",
+    re.IGNORECASE,
+)
+
+
+def _short_peer_name(name: str, limit: int = 16) -> str:
+    s = str(name or "").strip()
+    for _ in range(3):
+        trimmed = _CORP_SUFFIX.sub("", s).strip(" ,.")
+        if trimmed == s:
+            break
+        s = trimmed
+    if len(s) > limit:
+        s = s[: limit - 1].rstrip() + "…"
+    return s
+
+
 def _peer_table(model: ReportModel) -> str:
     """Comparable multiples side by side, rendered from data.
 
@@ -510,16 +533,26 @@ def _peer_table(model: ReportModel) -> str:
             v = r.get(key)
             return f"{v:,.{digits}f}{suffix}" if isinstance(v, (int, float)) else "—"
 
+        sym = str(r.get("symbol") or "").strip()
+        if r.get("is_subject"):
+            label = f"{sym} (subject)"
+        else:
+            short = _short_peer_name(r.get("name") or "")
+            label = (
+                f"{sym} ({short})" if short and short.upper() != sym.upper() else sym
+            )
         body.append(
-            [f"{r.get('symbol', '')}{' (subject)' if r.get('is_subject') else ''}"]
+            [label]
             + [_f(key, suffix, digits) for _, key, suffix, digits in active_cols]
         )
     return (
-        "\n== Comparable companies\n\n"
+        "\n#block(breakable: false)[\n"
+        "== Comparable companies\n\n"
         + _table([header] + body)
-        + "\n#text(7.5pt, fill: muted)[Multiples are trailing twelve months "
-        "from market data and will not tie to the fiscal-year statements "
+        + "\n#text(7.5pt, fill: muted)[Multiples and margins are trailing twelve "
+        "months from market data and will not tie to the fiscal-year statements "
         "elsewhere in this note.]\n"
+        "]\n"
     )
 
 
@@ -527,18 +560,20 @@ def _appendix(model: ReportModel) -> str:
     parts = ["#pagebreak()\n= Appendix\n\n"]
     rating_clean = str(model.rating or "").strip().upper()
     if rating_clean and rating_clean not in {"N/A", "NOT RATED", "NONE"}:
-        parts.append("== Rating definitions\n\n")
+        parts.append("#block(breakable: false)[\n== Rating definitions\n\n")
         parts.append(_table([["Rating", "Meaning"]] + [list(r) for r in _RATING_KEY]))
         horizon = str(model.rec.get("time_horizon") or "").strip()
         if horizon:
             parts.append(f"\nRatings apply over a {_esc(horizon)} horizon.\n")
+        parts.append("]\n")
 
-    parts.append("\n== Risk and confidence scales\n\n")
+    parts.append("\n#block(breakable: false)[\n== Risk and confidence scales\n\n")
     parts.append(_table([["Risk level", "Meaning"]] + [list(r) for r in _RISK_KEY]))
     parts.append("\n#v(8pt)\n")
     parts.append(
         _table([["Confidence", "Meaning"]] + [list(r) for r in _CONFIDENCE_KEY])
     )
+    parts.append("]\n")
 
     parts.append("\n== Valuation method\n\n")
     scen = model.scenarios
@@ -577,9 +612,37 @@ def _appendix(model: ReportModel) -> str:
         # patched in without regenerating the rest.
         fv = model.chart.get("forecast_valuation") or {}
         if fv.get("value_per_share"):
-            parts.append(
+            fv_val = float(fv["value_per_share"])
+            line = (
                 "Valued from the three-year forecast rather than a discounted "
-                "cash flow. " + _inline(str(fv.get("method", ""))) + ".\n"
+                "cash flow. " + _inline(str(fv.get("method", ""))) + "."
+            )
+            if (
+                model.target is not None
+                and fv_val > 0
+                and abs(model.target - fv_val) / fv_val >= 0.005
+            ):
+                pct = abs((model.target / fv_val - 1.0) * 100.0)
+                direction = "discount" if model.target < fv_val else "premium"
+                line += (
+                    f" The published target (\\${model.target:,.2f}) applies a "
+                    f"{pct:.0f}% {direction} to the \\${fv_val:,.2f} forecast "
+                    "valuation."
+                )
+            parts.append(line + "\n")
+        elif model.target is not None:
+            parts.append(
+                "Quantitative DCF and EV/EBIT models are not applicable while "
+                "operating income and free cash flow remain negative. The "
+                f"published target (\\${model.target:,.2f}) reflects a "
+                "qualitative and multiple-based judgement detailed in "
+                "Valuation & Recommendation.\n"
+            )
+        elif rating_clean and rating_clean not in {"N/A", "NOT RATED", "NONE"}:
+            parts.append(
+                "Quantitative DCF and EV/EBIT models are not applicable while "
+                "operating income and free cash flow remain negative; no "
+                "quantitative price target is published.\n"
             )
         else:
             parts.append(
@@ -629,7 +692,7 @@ _PREAMBLE = """
     #FOOTER_LEFT #h(1fr) Page #counter(page).display("1 of 1", both: true)
   ],
 )
-#set text(font: ("Arial", "Liberation Sans", "DejaVu Sans"), size: 9.3pt,
+#set text(font: ("Verdana", "DejaVu Sans", "Liberation Sans"), size: 8.8pt,
           fill: ink, lang: "en")
 // Hyphenation off: Typst's automatic word-breaks at a justified line end
 // ("artificial-intelli-\\ngence") are typeset correctly but read as broken
@@ -638,6 +701,7 @@ _PREAMBLE = """
 // "//", not "#" — "#" starts a code expression in markup mode.
 #set par(justify: true, leading: 0.66em, spacing: 1.45em)
 #set text(hyphenate: false)
+#show heading: set block(sticky: true)
 #show heading.where(level: 1): it => block(above: 14pt, below: 7pt)[
   #text(13pt, weight: "bold")[#it.body]
   #v(-4pt)
@@ -688,13 +752,27 @@ def build_typst_source(
             # Tied to the section, not to the chart. Nested under the football
             # exhibit it disappeared whenever that chart could not be drawn —
             # exactly the case where the target is least anchored.
+            if model.scenarios:
+                bridge_msg = (
+                    "The published target does not follow from the "
+                    "discounted-cash-flow work above. Treat it as a judgement "
+                    "about multiple or execution rather than an output of the "
+                    "model."
+                )
+            elif (model.chart.get("forecast_valuation") or {}).get("value_per_share"):
+                bridge_msg = (
+                    "No discounted-cash-flow model was produced (negative "
+                    "forecast free cash flow). The published target reflects an "
+                    "execution and cash-conversion adjustment to the "
+                    "three-year forecast valuation below."
+                )
+            else:
+                bridge_msg = (
+                    "No quantitative valuation model was produced for this run."
+                )
             src.append(
                 '\n#block(fill: rgb("#fff7ed"), inset: 8pt, radius: 3pt, '
-                "width: 100%)[#text(8.5pt)[*Target reconciliation.* The "
-                "published target does not follow from the "
-                "discounted-cash-flow work above. Treat it as a judgement "
-                "about multiple or execution rather than an output of the "
-                "model.]]\n"
+                f"width: 100%)[#text(8.5pt)[*Target reconciliation.* {bridge_msg}]]\n"
             )
         for keyword, exhibit in _EXHIBIT_FOR:
             if keyword in low and exhibit in charts and exhibit not in used:

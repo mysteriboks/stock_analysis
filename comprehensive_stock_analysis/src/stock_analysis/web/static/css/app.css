@@ -220,6 +220,10 @@ a { color: var(--accent); text-decoration: none; }
 .step.done .bar { background: var(--accent); } .step.done { color: var(--text-2); }
 .step.active .bar { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
 .step.active { color: var(--accent); font-weight: 600; }
+.step-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.step-time { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.step.done .step-time { color: var(--text-2); }
+.step.active .step-time { color: var(--accent); font-weight: 600; }
 .progress-track { height: 8px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
 .progress-bar { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .5s ease; }
 .activity-line {

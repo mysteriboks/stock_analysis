@@ -461,6 +461,14 @@ recommendation:
        Second, compare with the street consensus in {analyst_data}
        (low/mean/high targets): say whether you are above, below or in line
        and why, rather than restating the mean.
+       Rating and target price MUST agree with the run's current price:
+       `Hold` must imply within ±25% of current price, `Buy`/`Strong Buy`
+       cannot imply below -10%, `Sell`/`Strong Sell` cannot imply above +10%,
+       and the target must sit within 0.4×–3.0× of the current price. If the
+       forecast implies > +25% upside or < -25% downside while your view is
+       `Hold`, either change the rating to `Buy`/`Sell` or explicitly apply a
+       valuation discount/haircut so the published target sits within ±25% and
+       matches `Hold`.
     8. Stop-loss, risk level and confidence — each justified in the reasoning,
        never left as a bare number:
        - Stop-loss: derive it from something stated. A level below a named
@@ -583,6 +591,9 @@ report:
     {decision_data}
     7. '## Valuation & Recommendation' — close the argument: tie valuation back to the
        thesis pillars and restate the rating and target with the key trade-off.
+       Quote trailing P/E, forward P/E, and EV/EBITDA exclusively from
+       {valuation_multiples_data} — never repeat conflicting multiples from
+       earlier specialist text.
        State the rating and target exactly as given above — never a figure
        carried over from the analyst consensus discussed earlier in the note.
        End this section with one sentence stating the variant: what this note's
@@ -704,3 +715,26 @@ recommendation_summary:
   expected_output: >-
     A plain-English summary of at most 50 words covering the company, its stock
     performance, and its investment potential.
+
+self_review:
+  description: |
+    Audit and surgically repair the draft research narrative for {symbol}.
+    Automated pre-publish verification flagged the specific discrepancies below:
+
+    {self_review_issues}
+
+    Authoritative verified figures for this run (use ONLY these):
+    {authoritative_facts}
+
+    Make minimal, surgical edits to the draft below to resolve ONLY the listed
+    discrepancies while preserving all `## ` section headings, the investment
+    thesis structure, and the client-facing prose voice.
+
+    Your final answer must be ONLY the corrected markdown research narrative
+    beginning directly with '## Investment Thesis' — no notes or changelog.
+
+    Draft to repair:
+    {draft_report}
+  expected_output: >-
+    The corrected markdown research narrative document itself, starting with
+    '## Investment Thesis' — no preamble or change summary.

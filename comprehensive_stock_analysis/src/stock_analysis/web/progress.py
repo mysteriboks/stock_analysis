@@ -15,7 +15,8 @@ coarse state the worker sets plus the live token counter; nothing breaks.
 
 import logging
 import threading
-from typing import Optional, Tuple
+import time
+from typing import Dict, Optional, Tuple
 
 _logger = logging.getLogger(__name__)
 
@@ -35,24 +36,73 @@ _STAGE_MAP = {
 }
 
 
+def _stage_key_for_fraction(fraction: float) -> str:
+    """Map a pipeline progress fraction to one of the four UI stepper stages."""
+    if fraction >= 0.92:
+        return "report"
+    if fraction >= 0.80:
+        return "synthesis"
+    if fraction >= 0.10:
+        return "specialists"
+    return "data"
+
+
 class StageTracker:
-    """Holds the current (stage label, 0–1 fraction) and latest activity line.
+    """Holds the current (stage label, 0–1 fraction), activity line, and stage timings.
 
     ``set_stage`` is monotonic so an out-of-order event can never make the bar
     jump backwards.
     """
 
-    def __init__(self):
+    def __init__(self, now: Optional[float] = None):
+        t = time.monotonic() if now is None else now
         self._lock = threading.Lock()
         self.stage = "Starting…"
         self.progress = 0.03
         self.activity = ""
+        self._started_mono: float = t
+        self._finished_mono: Optional[float] = None
+        self._current_stage_key: Optional[str] = None
+        self._stage_start_mono: Optional[float] = None
+        self._stage_durations: Dict[str, float] = {}
 
-    def set_stage(self, label: str, fraction: float) -> None:
+    def set_stage(
+        self, label: str, fraction: float, now: Optional[float] = None
+    ) -> None:
+        t = time.monotonic() if now is None else now
         with self._lock:
             if fraction >= self.progress:
                 self.stage = label
                 self.progress = fraction
+                key = _stage_key_for_fraction(fraction)
+                if key != self._current_stage_key:
+                    if (
+                        self._current_stage_key is not None
+                        and self._stage_start_mono is not None
+                    ):
+                        prev = self._stage_durations.get(self._current_stage_key, 0.0)
+                        self._stage_durations[self._current_stage_key] = prev + max(
+                            0.0, t - self._stage_start_mono
+                        )
+                    self._current_stage_key = key
+                    self._stage_start_mono = t
+
+    def finish(self, now: Optional[float] = None) -> None:
+        t = time.monotonic() if now is None else now
+        with self._lock:
+            if self._finished_mono is not None:
+                return
+            if (
+                self._current_stage_key is not None
+                and self._stage_start_mono is not None
+            ):
+                prev = self._stage_durations.get(self._current_stage_key, 0.0)
+                self._stage_durations[self._current_stage_key] = prev + max(
+                    0.0, t - self._stage_start_mono
+                )
+            self._current_stage_key = None
+            self._stage_start_mono = None
+            self._finished_mono = t
 
     def note(self, text: str) -> None:
         if text:
@@ -62,6 +112,28 @@ class StageTracker:
     def snapshot(self) -> Tuple[str, float]:
         with self._lock:
             return self.stage, self.progress
+
+    def timings_snapshot(
+        self, now: Optional[float] = None
+    ) -> Tuple[float, Dict[str, float]]:
+        with self._lock:
+            end = (
+                self._finished_mono
+                if self._finished_mono is not None
+                else (time.monotonic() if now is None else now)
+            )
+            elapsed = round(max(0.0, end - self._started_mono), 1)
+            stages = {k: round(v, 1) for k, v in self._stage_durations.items()}
+            if (
+                self._current_stage_key is not None
+                and self._stage_start_mono is not None
+            ):
+                stages[self._current_stage_key] = round(
+                    self._stage_durations.get(self._current_stage_key, 0.0)
+                    + max(0.0, end - self._stage_start_mono),
+                    1,
+                )
+            return elapsed, stages
 
 
 def set_active(tracker: Optional[StageTracker]) -> None:

@@ -104,7 +104,18 @@ function showError(msg) {
   $("#progress-stage").textContent = "Stopped";
 }
 
-function setStepper(progress, state) {
+function fmtDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m < 60) return `${m}m ${String(rem).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  const rm = m % 60;
+  return `${h}h ${String(rm).padStart(2, "0")}m`;
+}
+
+function setStepper(progress, state, stageTimings = {}) {
   // 0 data · 1 specialists · 2 synthesis · 3 report
   let active = 0;
   if (progress >= 0.92) active = 3;
@@ -114,6 +125,12 @@ function setStepper(progress, state) {
   $$("#stepper .step").forEach((el, i) => {
     el.classList.toggle("done", done || i < active);
     el.classList.toggle("active", !done && i === active);
+    const timeEl = el.querySelector(".step-time");
+    if (timeEl) {
+      const key = el.dataset.stage;
+      const val = key ? stageTimings[key] : undefined;
+      timeEl.textContent = typeof val === "number" ? fmtDuration(val) : "—";
+    }
   });
 }
 
@@ -200,12 +217,35 @@ function renderCard(job) {
   $("#progress-name").textContent = job.company_name || "";
   $("#progress-bar").style.width = Math.max(pct, 3) + "%";
   $("#progress-pct").textContent = pct + "%";
+  $("#progress-elapsed").textContent = fmtDuration(job.elapsed_seconds || 0);
+  const etaChip = $("#progress-eta-chip");
+  const etaVal = $("#progress-eta");
+  const etaLbl = $("#progress-eta-label");
+  if (etaChip && etaVal && etaLbl) {
+    if (job.state === "queued" && typeof job.estimated_total_seconds === "number") {
+      etaVal.textContent = `~${fmtDuration(job.estimated_total_seconds)}`;
+      etaLbl.textContent = "expected";
+      etaChip.title = `Expected total duration: ~${fmtDuration(job.estimated_total_seconds)}`;
+      etaChip.classList.remove("hidden");
+    } else if (job.state === "running" && typeof job.estimated_remaining_seconds === "number") {
+      etaVal.textContent = job.estimated_remaining_seconds < 10
+        ? "< 10s"
+        : `~${fmtDuration(job.estimated_remaining_seconds)}`;
+      etaLbl.textContent = "remaining";
+      etaChip.title = typeof job.estimated_total_seconds === "number"
+        ? `Expected total: ~${fmtDuration(job.estimated_total_seconds)}`
+        : "";
+      etaChip.classList.remove("hidden");
+    } else {
+      etaChip.classList.add("hidden");
+    }
+  }
   $("#progress-stage").textContent = job.state === "queued" && job.queue_position > 0
     ? `Queued — ${job.queue_position} ahead`
     : (job.stage || job.state);
   $("#progress-tokens").textContent = fmtNum((job.token_usage || {}).total_tokens || 0, 0);
   $("#progress-calls").textContent = job.llm_calls || 0;
-  setStepper(job.progress || 0, job.state);
+  setStepper(job.progress || 0, job.state, job.stage_timings || {});
 
   const act = $("#progress-activity");
   if (job.activity) {

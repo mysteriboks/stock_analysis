@@ -166,15 +166,17 @@
               </button>
             </div>
             <div class="stepper" id="stepper">
-              <div class="step" data-step="0"><div class="bar"></div>Data collection</div>
-              <div class="step" data-step="1"><div class="bar"></div>Specialist analysis</div>
-              <div class="step" data-step="2"><div class="bar"></div>Synthesis</div>
-              <div class="step" data-step="3"><div class="bar"></div>Report</div>
+              <div class="step" data-step="0" data-stage="data"><div class="bar"></div><div class="step-row"><span>Data collection</span><span class="step-time num">—</span></div></div>
+              <div class="step" data-step="1" data-stage="specialists"><div class="bar"></div><div class="step-row"><span>Specialist analysis</span><span class="step-time num">—</span></div></div>
+              <div class="step" data-step="2" data-stage="synthesis"><div class="bar"></div><div class="step-row"><span>Synthesis</span><span class="step-time num">—</span></div></div>
+              <div class="step" data-step="3" data-stage="report"><div class="bar"></div><div class="step-row"><span>Report</span><span class="step-time num">—</span></div></div>
             </div>
             <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
             <div id="progress-activity" class="activity-line hidden"><span class="dot"></span><span class="txt"></span></div>
             <div class="progress-meta">
               <span class="chip"><b id="progress-pct">0%</b> complete</span>
+              <span class="chip"><b id="progress-elapsed" class="num">0s</b> elapsed</span>
+              <span class="chip hidden" id="progress-eta-chip"><b id="progress-eta" class="num">—</b> <span id="progress-eta-label">remaining</span></span>
               <span class="chip"><b id="progress-tokens" class="num">0</b> tokens</span>
               <span class="chip"><b id="progress-calls" class="num">0</b> LLM calls</span>
             </div>

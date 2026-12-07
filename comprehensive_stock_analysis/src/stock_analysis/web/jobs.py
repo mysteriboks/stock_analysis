@@ -31,6 +31,7 @@ _logger = logging.getLogger(__name__)
 
 _ACTIVE_STATES = ("queued", "running")
 _DEPTH_RANK = {"quick": 0, "standard": 1, "deep": 2}
+_DEFAULT_DURATION_SECONDS = {"quick": 90.0, "standard": 210.0, "deep": 360.0}
 
 # Python sets a process-global flag at interpreter shutdown, after which every
 # ThreadPoolExecutor.submit() — ours and litellm's alike — raises this. An
@@ -46,6 +47,43 @@ def _is_shutdown_error(text: Optional[str]) -> bool:
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def _estimate_total_seconds(depth: str, resume: bool = False) -> float:
+    """Estimate total run time from recent DB history, falling back to depth priors."""
+    try:
+        from . import db
+
+        val = db.median_job_duration_seconds(depth, resume=resume)
+        if val is not None and val > 0:
+            return round(val, 1)
+    except Exception:
+        pass
+    base = _DEFAULT_DURATION_SECONDS.get(depth, 210.0)
+    return round(base * (0.5 if resume else 1.0), 1)
+
+
+def _estimate_remaining_seconds(
+    state: str, progress_frac: float, elapsed: float, prior_total: Optional[float]
+) -> Optional[float]:
+    """Blend prior duration with live pace to estimate seconds remaining."""
+    if state == "completed":
+        return 0.0
+    if state in ("failed", "aborted", "interrupted"):
+        return None
+    if prior_total is None or prior_total <= 0:
+        return None
+    if state == "queued":
+        return round(prior_total, 1)
+    if state == "running":
+        if progress_frac >= 0.20 and elapsed >= 5.0:
+            pace_total = elapsed / progress_frac
+            weight = min(0.75, max(0.0, (progress_frac - 0.15) / 0.65))
+            blended_total = (1.0 - weight) * prior_total + weight * pace_total
+        else:
+            blended_total = prior_total
+        return round(max(0.0, blended_total - elapsed), 1)
+    return None
 
 
 class JobConflictError(RuntimeError):
@@ -85,6 +123,9 @@ class Job:
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
     tracker: Optional[progress.StageTracker] = None
+    elapsed_seconds: float = 0.0
+    stage_timings: Dict[str, float] = field(default_factory=dict)
+    estimated_total_seconds: Optional[float] = None
 
 
 class JobManager:
@@ -168,6 +209,7 @@ class JobManager:
                 model=model,
                 resume=resume,
                 origin=origin,
+                estimated_total_seconds=_estimate_total_seconds(depth, resume=resume),
             )
             self._jobs[job.id] = job
             self._pending.append(job.id)
@@ -318,10 +360,14 @@ class JobManager:
         # try/except around AnalysisAbortedError.
         from ..main import StockAnalysisApp
 
-        job.state = "running"
-        job.started_at = _now()
+        if job.estimated_total_seconds is None:
+            job.estimated_total_seconds = _estimate_total_seconds(
+                job.depth, resume=job.resume
+            )
         job.tracker = progress.StageTracker()
         progress.set_active(job.tracker)
+        job.started_at = _now()
+        job.state = "running"
         self._persist(job)
 
         # The outcome is accumulated here and only published onto `job` in the
@@ -425,6 +471,9 @@ class JobManager:
                 pending_stage = "Aborted" if job.cancel_requested else "Failed"
                 pending_error = None if job.cancel_requested else str(exc)
         finally:
+            if job.tracker is not None:
+                job.tracker.finish()
+                job.elapsed_seconds, job.stage_timings = job.tracker.timings_snapshot()
             progress.set_active(None)
             # Review a completed run against the display contract before the
             # status is written, so the marker carries the verdict. A run that
@@ -607,6 +656,8 @@ class JobManager:
         stage = job.stage
         prog = job.progress
         activity = None
+        elapsed_seconds = job.elapsed_seconds
+        stage_timings = dict(job.stage_timings)
         if job.state == "running":
             # token_meter/llm_budget are global; the one running job owns them.
             try:
@@ -620,6 +671,10 @@ class JobManager:
             if job.tracker is not None:
                 stage, prog = job.tracker.snapshot()
                 activity = job.tracker.activity or None
+                elapsed_seconds, stage_timings = job.tracker.timings_snapshot()
+        estimated_remaining_seconds = _estimate_remaining_seconds(
+            job.state, float(prog), elapsed_seconds, job.estimated_total_seconds
+        )
         rec = None
         if job.result:
             rec = job.result.get("recommendation")
@@ -644,6 +699,10 @@ class JobManager:
             "created_at": job.created_at,
             "started_at": job.started_at,
             "finished_at": job.finished_at,
+            "elapsed_seconds": elapsed_seconds,
+            "stage_timings": stage_timings,
+            "estimated_total_seconds": job.estimated_total_seconds,
+            "estimated_remaining_seconds": estimated_remaining_seconds,
         }
 
 
