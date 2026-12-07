@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import datetime
 from pathlib import Path
@@ -723,7 +724,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         sym = self.state.symbol
         caching_enabled = settings.data_cache_ttl > 0
         raw: Optional[str] = None
-        if caching_enabled and self._use_data_cache:
+        if caching_enabled and (self._use_data_cache or self._resume):
             cached_raw = get_cached("data_collector_raw", sym)
             if isinstance(cached_raw, str) and cached_raw.strip():
                 raw = cached_raw
@@ -733,6 +734,31 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
                     sym,
                     settings.data_cache_ttl,
                 )
+
+        if raw is None and (self._resume or (caching_enabled and self._use_data_cache)):
+            data_path = (
+                Path(settings.report_output_dir)
+                / sym.upper()
+                / f"{sym.upper()}_data.json"
+            )
+            try:
+                if data_path.exists():
+                    age_s = time.time() - data_path.stat().st_mtime
+                    ttl_cap = settings.data_cache_ttl if caching_enabled else 86400
+                    disk_text = data_path.read_text(encoding="utf-8").strip()
+                    if len(disk_text) >= self._MIN_RESUMABLE_CHARS and age_s <= ttl_cap:
+                        raw = disk_text
+                        _logger.info(
+                            "[collect_data] reusing existing %s_data.json from disk "
+                            "— skipping LLM calls",
+                            sym,
+                        )
+                        if caching_enabled:
+                            set_cached(
+                                "data_collector_raw", sym, raw, settings.data_cache_ttl
+                            )
+            except OSError:
+                pass
 
         if raw is None:
             agent = self._make_agent(DataCollectorAgent)
@@ -771,7 +797,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         sym = self.state.symbol
         caching_enabled = settings.data_cache_ttl > 0
         bundle: Optional[Dict[str, Any]] = None
-        if caching_enabled and self._use_data_cache:
+        if caching_enabled and (self._use_data_cache or self._resume):
             bundle = get_cached("structured", sym)
         if bundle is not None:
             _logger.info(
