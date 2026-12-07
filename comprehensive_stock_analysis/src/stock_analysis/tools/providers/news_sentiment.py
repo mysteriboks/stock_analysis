@@ -22,12 +22,23 @@ which provider answered.
 """
 
 import logging
+import time
 from typing import Any, Dict, List, Optional
 
 from .. import _http
 from . import base
 
 _logger = logging.getLogger(__name__)
+
+_AV_COOLDOWN_UNTIL: float = 0.0
+_AV_COOLDOWN_SECS = 1800.0
+
+
+def reset_cooldown() -> None:
+    """Clear the Alpha Vantage quota cooldown timer (mainly for tests)."""
+    global _AV_COOLDOWN_UNTIL
+    _AV_COOLDOWN_UNTIL = 0.0
+
 
 _AV_URL = "https://www.alphavantage.co/query"
 _MARKETAUX_URL = "https://api.marketaux.com/v1/news/all"
@@ -84,6 +95,9 @@ class AlphaVantageNewsProvider(base.ProviderBase):
         self._api_key = api_key
 
     def get_news_sentiment(self, symbol: str, limit: int = 50) -> Dict[str, Any]:
+        global _AV_COOLDOWN_UNTIL
+        if time.monotonic() < _AV_COOLDOWN_UNTIL:
+            return {}
         try:
             resp = _http.get(
                 _AV_URL,
@@ -102,6 +116,7 @@ class AlphaVantageNewsProvider(base.ProviderBase):
             # the router falls through instead of reporting a failure.
             if "feed" not in payload:
                 if payload.get("Note") or payload.get("Information"):
+                    _AV_COOLDOWN_UNTIL = time.monotonic() + _AV_COOLDOWN_SECS
                     _logger.info("Alpha Vantage quota/limit reached for %s", symbol)
                 return {}
 

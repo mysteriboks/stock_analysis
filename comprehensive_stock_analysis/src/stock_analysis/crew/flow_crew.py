@@ -620,30 +620,22 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         return config_loader.load_flow_tasks_config()
 
     def _with_data(self, description: str) -> str:
-        """Append collected-data context and rigor rules to a task description."""
+        """Place static rigor rules first (prompt-cache prefix) before task data."""
         shared = self._prompts["shared"]
         return (
-            description.strip()
+            shared["rigor_footer"].strip()
+            + "\n\n"
+            + description.strip()
             + "\n\n"
             + shared["with_data_suffix"].strip()
-            + "\n\n"
-            + shared["rigor_footer"].strip()
         )
 
     def _with_prose_rules(self, description: str) -> str:
-        """Append the client-prose rules to a synthesis stage description.
-
-        The recommendation and report stages take neither the collected-data
-        wrapper nor the full rigor footer — they synthesize the stage outputs.
-        That left them as the only client-facing stages with no ban on narrating
-        the pipeline, which is where 'I cannot cite', 'the data package provided
-        in the prompt' and 'this is the first recorded recommendation' entered
-        shipped reports.
-        """
+        """Place static client-prose rules first before synthesis inputs."""
         return (
-            description.strip()
+            self._prompts["shared"]["client_prose_rules"].strip()
             + "\n\n"
-            + self._prompts["shared"]["client_prose_rules"].strip()
+            + description.strip()
         )
 
     def _expected_for(self, key: str) -> str:
@@ -726,19 +718,37 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
     @start()
     def collect_data(self) -> None:
         """Collect raw stock data from all free sources."""
-        agent = self._make_agent(DataCollectorAgent)
-        t = Task(
-            name="Data Collection",
-            description=self._desc_for("collect_data"),
-            expected_output=self._expected_for("collect_data"),
-            agent=agent,
-        )
-        result = _run_crew([agent], [t], self._inputs(), category="extraction")
-        raw = _result_str(result)
+        from ..tools.cache import get_cached, set_cached
+
+        sym = self.state.symbol
+        caching_enabled = settings.data_cache_ttl > 0
+        raw: Optional[str] = None
+        if caching_enabled and self._use_data_cache:
+            cached_raw = get_cached("data_collector_raw", sym)
+            if isinstance(cached_raw, str) and cached_raw.strip():
+                raw = cached_raw
+                _logger.info(
+                    "[collect_data] reusing cached data_collector brief for %s "
+                    "(within %ds TTL) — skipping LLM calls",
+                    sym,
+                    settings.data_cache_ttl,
+                )
+
+        if raw is None:
+            agent = self._make_agent(DataCollectorAgent)
+            t = Task(
+                name="Data Collection",
+                description=self._desc_for("collect_data"),
+                expected_output=self._expected_for("collect_data"),
+                agent=agent,
+            )
+            result = _run_crew([agent], [t], self._inputs(), category="extraction")
+            raw = _result_str(result)
+            if caching_enabled and isinstance(raw, str) and raw.strip():
+                set_cached("data_collector_raw", sym, raw, settings.data_cache_ttl)
+
         self.state.data = {"raw": raw}
-        _write_report_file(
-            self.state.symbol, f"{self.state.symbol}_data.json", _strip_md_fences(raw)
-        )
+        _write_report_file(sym, f"{sym}_data.json", _strip_md_fences(raw))
 
         # Deterministic structured fetch — bypasses LLM summarisation so real
         # numbers (indicators, analyst consensus, statements, ownership,
@@ -869,7 +879,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             },
             "ownership": lambda: ys.summarize_ownership(ticker),
             "options": lambda: ys.summarize_options_sentiment(ticker),
-            "social": lambda: SocialSentimentTool()._run(sym),
+            "social": lambda: SocialSentimentTool()._run(symbol=sym),
         }
         jobs["catalysts"] = lambda: ys.summarize_catalysts(ticker)
         jobs["search_interest"] = lambda: ys.summarize_search_interest(sym)
@@ -2177,9 +2187,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         last_exc: Optional[Exception] = None
         for attempt in (1, 2):
             try:
-                result = _run_crew(
-                    [agent], [t], report_inputs, category="synthesis"
-                )
+                result = _run_crew([agent], [t], report_inputs, category="synthesis")
                 narrative = _strip_md_fences(_result_str(result))
                 if narrative.count("## ") >= 3:
                     break

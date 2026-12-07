@@ -69,6 +69,16 @@ _EXTRACTOR_PAUSE_S = 1.5
 # applies to back-to-back calls (the run report itself advises "retrying may
 # succeed"). A single retry keeps worst-case added latency bounded.
 _RATE_LIMIT_RETRY_WAIT_S = 6.0
+# In-process cooldown after an unrecovered 429 so subsequent calls within the
+# same run (or back-to-back runs) skip redundant sleeps/HTTP hits.
+_COOLDOWN_UNTIL: float = 0.0
+_COOLDOWN_SECS = 600.0
+
+
+def reset_cooldown() -> None:
+    """Clear the sec-api 429 cooldown timer (mainly for tests)."""
+    global _COOLDOWN_UNTIL
+    _COOLDOWN_UNTIL = 0.0
 
 
 class SecApiProvider(base.ProviderBase):
@@ -79,13 +89,11 @@ class SecApiProvider(base.ProviderBase):
 
     # ── low-level ────────────────────────────────────────────────────────────
     def _send(self, method: str, url: str, **kwargs: Any):
-        """POST/GET with one retry on a 429 rate-limit response.
+        """POST/GET with one retry on a 429 rate-limit response."""
+        global _COOLDOWN_UNTIL
+        if time.monotonic() < _COOLDOWN_UNTIL:
+            raise RuntimeError("sec-api cooldown active after recent 429 rate limit")
 
-        sec-api.io throttles bursts (three extractor items in a row, or calls
-        close after a previous run). The throttle is transient — waiting a few
-        seconds and resending once recovers the data instead of recording a
-        gap that costs the analysis stages their richest source.
-        """
         resp = (
             _http.post(url, **kwargs) if method == "post" else _http.get(url, **kwargs)
         )
@@ -101,6 +109,8 @@ class SecApiProvider(base.ProviderBase):
                 if method == "post"
                 else _http.get(url, **kwargs)
             )
+            if resp.status_code == 429:
+                _COOLDOWN_UNTIL = time.monotonic() + _COOLDOWN_SECS
         return resp
 
     def _query(self, lucene: str, size: int = 1) -> List[Dict[str, Any]]:

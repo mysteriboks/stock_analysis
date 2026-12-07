@@ -75,7 +75,7 @@ tiers:
     reasoning_effort: medium
   tier_c: &tier_c
     model: z-ai/glm-5.3-flash
-    reasoning_effort: high   # the one stage worth paying for deeper reasoning
+    reasoning_effort: medium   # balanced depth; "high" can burn the output budget on reasoning alone
   tier_d: &tier_d
     model: z-ai/glm-5.3-flash
     reasoning_effort: low

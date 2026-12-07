@@ -21,6 +21,8 @@ honest chart. Callers treat empty as "omit this exhibit" — never as an error.
 
 import io
 import logging
+import math
+from datetime import date
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import matplotlib
@@ -88,7 +90,13 @@ def _to_svg(fig) -> str:
     """
     try:
         buf = io.StringIO()
-        fig.savefig(buf, format="svg", bbox_inches="tight", transparent=True)
+        fig.savefig(
+            buf,
+            format="svg",
+            bbox_inches="tight",
+            pad_inches=0.14,
+            transparent=True,
+        )
         svg = buf.getvalue()
     finally:
         plt.close(fig)
@@ -193,12 +201,31 @@ def football_field(
                 for lab, c, s in handles
             ],
             loc="upper center",
-            bbox_to_anchor=(0.5, -0.24),
+            bbox_to_anchor=(0.5, -0.32),
             ncol=2,
             frameon=False,
             fontsize=7.5,
         )
     return _to_svg(fig)
+
+
+def _parse_dated_series(
+    rows: Optional[Sequence[Dict[str, Any]]],
+) -> List[Tuple[date, float]]:
+    out: List[Tuple[date, float]] = []
+    for p in rows or []:
+        if not isinstance(p, dict) or not isinstance(p.get("close"), (int, float)):
+            continue
+        val = float(p["close"])
+        if not (math.isfinite(val) and val > 0):
+            continue
+        try:
+            dt = date.fromisoformat(str(p.get("date") or "")[:10])
+        except ValueError:
+            continue
+        out.append((dt, val))
+    out.sort(key=lambda pair: pair[0])
+    return out
 
 
 @_guard
@@ -212,39 +239,31 @@ def price_vs_benchmark(
 ) -> str:
     """Total-return style comparison, both series indexed to 100 at the start.
 
-    Indexing is what makes it answer the only question worth asking here — did
-    the holder beat the alternative — rather than showing two lines on
-    incomparable scales. chart_data already carries a date-aligned benchmark
-    that nothing plotted.
+    Both series are aligned strictly to the subject's date window so neither
+    line extends beyond the other into empty x-axis space.
     """
-    pts = [
-        (str(p.get("date")), float(p["close"]))
-        for p in price_history or []
-        if isinstance(p, dict) and isinstance(p.get("close"), (int, float))
-    ]
+    pts = _parse_dated_series(price_history)
     if len(pts) < 2:
         return ""
 
+    start_dt, end_dt = pts[0][0], pts[-1][0]
     fig, ax = _fig(width, height)
     base = pts[0][1]
-    xs = list(range(len(pts)))
+    stock_x = [(d - start_dt).days for d, _ in pts]
     ax.plot(
-        xs,
+        stock_x,
         [v / base * 100 for _, v in pts],
         color=ACCENT,
         lw=1.6,
         label=symbol or "Subject",
     )
 
-    bm = [
-        (str(p.get("date")), float(p["close"]))
-        for p in benchmark_history or []
-        if isinstance(p, dict) and isinstance(p.get("close"), (int, float))
-    ]
+    bm_all = _parse_dated_series(benchmark_history)
+    bm = [(d, v) for d, v in bm_all if start_dt <= d <= end_dt]
     if len(bm) >= 2:
         bbase = bm[0][1]
         ax.plot(
-            list(range(len(bm))),
+            [(d - start_dt).days for d, _ in bm],
             [v / bbase * 100 for _, v in bm],
             color=FAINT,
             lw=1.2,
@@ -253,9 +272,24 @@ def price_vs_benchmark(
         )
 
     ax.axhline(100, color=GRID, lw=0.8, zorder=0)
-    step = max(1, len(pts) // 6)
-    ax.set_xticks(xs[::step])
-    ax.set_xticklabels([pts[i][0][:7] for i in xs[::step]], fontsize=7.5)
+    span_days = max(1, stock_x[-1])
+    ax.set_xlim(0, span_days)
+
+    tick_slots = min(6, len(pts))
+    idxs = sorted(
+        {round(i * (len(pts) - 1) / max(1, tick_slots - 1)) for i in range(tick_slots)}
+    )
+    ticks_x: List[int] = []
+    tick_labels: List[str] = []
+    seen_labels: set[str] = set()
+    for idx in idxs:
+        lbl = pts[idx][0].strftime("%b '%y")
+        if lbl not in seen_labels:
+            seen_labels.add(lbl)
+            ticks_x.append(stock_x[idx])
+            tick_labels.append(lbl)
+    ax.set_xticks(ticks_x)
+    ax.set_xticklabels(tick_labels, fontsize=7.5)
     ax.set_ylabel("Indexed to 100")
     ax.grid(axis="y", alpha=0.5)
     ax.set_axisbelow(True)
@@ -319,6 +353,20 @@ def fcf_vs_capex(
     return _to_svg(fig)
 
 
+def _sane_multiple(val: Any, key: str) -> bool:
+    if not isinstance(val, (int, float)):
+        return False
+    f = float(val)
+    if not math.isfinite(f) or f <= 0:
+        return False
+    low = key.lower()
+    if "pe" in low:
+        return f <= 1000.0
+    if "ebitda" in low:
+        return f <= 200.0
+    return True
+
+
 @_guard
 def peer_scatter(
     rows: Sequence[Dict[str, Any]],
@@ -329,16 +377,29 @@ def peer_scatter(
 ) -> str:
     """Where the subject trades relative to peers, on growth against multiple.
 
-    A table of multiples tells you the numbers; this tells you whether the
-    subject is cheap *for its growth*, which is the actual comparable question.
-    The subject is drawn filled and labelled, peers hollow.
+    Filters out negative and extreme outlier multiples so a loss-making peer
+    does not compress the rest of the sector onto zero; falls back to
+    EV/EBITDA when forward P/E leaves fewer than two comparable peers.
     """
-    pts = [
-        r
-        for r in rows or []
-        if isinstance(r.get(x_key), (int, float))
-        and isinstance(r.get(y_key), (int, float))
-    ]
+    active_y = y_key
+    y_label = "Forward P/E (x)" if active_y == "fwd_pe" else "EV/EBITDA (x)"
+
+    def _collect(yk: str) -> List[Dict[str, Any]]:
+        return [
+            r
+            for r in rows or []
+            if isinstance(r.get(x_key), (int, float))
+            and math.isfinite(float(r[x_key]))
+            and _sane_multiple(r.get(yk), yk)
+        ]
+
+    pts = _collect(active_y)
+    if len(pts) < 2 and active_y == "fwd_pe":
+        alt = _collect("ev_to_ebitda")
+        if len(alt) >= 2:
+            pts = alt
+            active_y = "ev_to_ebitda"
+            y_label = "EV/EBITDA (x)"
     if len(pts) < 2:
         return ""
 
@@ -351,7 +412,7 @@ def peer_scatter(
             size = max(30.0, min(320.0, float(cap) ** 0.5 * 9))
         ax.scatter(
             r[x_key],
-            r[y_key],
+            r[active_y],
             s=size,
             color=ACCENT if subject else "none",
             edgecolor=ACCENT if subject else FAINT,
@@ -360,7 +421,7 @@ def peer_scatter(
         )
         ax.annotate(
             str(r.get("symbol", "")),
-            (r[x_key], r[y_key]),
+            (r[x_key], r[active_y]),
             textcoords="offset points",
             xytext=(0, 9),
             ha="center",
@@ -370,7 +431,7 @@ def peer_scatter(
         )
 
     ax.set_xlabel("Revenue growth (%)")
-    ax.set_ylabel("Forward P/E (x)")
+    ax.set_ylabel(y_label)
     ax.grid(alpha=0.5)
     ax.set_axisbelow(True)
     ax.margins(0.16)

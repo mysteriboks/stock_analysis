@@ -155,7 +155,7 @@ function card(it) {
   // A run that ended incomplete (or was cancelled / failed) resumes instead of
   // restarting: the stages that already succeeded are reused and only the
   // missing ones re-run, so a partial run costs its remainder, not full price.
-  const canResume = incomplete || it.status === "aborted" || it.status === "failed";
+  const canResume = incomplete || it.status === "aborted" || it.status === "failed" || it.status === "interrupted";
   node.append(el("div", { class: "rc-foot" },
     el("span", { class: "when" }, it.mtime ? it.mtime.replace("T", " ") : "—"),
     el("button", { class: "btn btn-ghost btn-sm btn-refresh",

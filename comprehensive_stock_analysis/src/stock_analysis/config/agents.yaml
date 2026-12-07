@@ -203,8 +203,6 @@ investment_advisor:
   verbose: false
   allow_delegation: false
   max_iter: 3
-  llm_config:
-    max_tokens: 8000
 
 report_generator:
   role: "Senior Report Generator"

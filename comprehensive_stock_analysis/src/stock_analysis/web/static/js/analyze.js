@@ -29,6 +29,7 @@ export function initAnalyzeForm() {
       depth: $("#depth").value,
       asset_type: $("#asset_type").value,
       use_cache: $("#use_cache").checked,
+      resume: Boolean($("#resume_stages")?.checked),
     });
   });
   $("#cancel-btn").addEventListener("click", onCancel);
@@ -43,7 +44,7 @@ export function refreshSymbol(symbol, assetType, resume = false) {
   // let the view switch before showing progress
   setTimeout(() => startAnalysis({
     symbol, depth: "standard", asset_type: assetType || "auto",
-    use_cache: false, resume,
+    use_cache: Boolean(resume), resume,
   }), 60);
 }
 
@@ -116,7 +117,7 @@ function setStepper(progress, state) {
   });
 }
 
-const TERMINAL = ["completed", "failed", "aborted"];
+const TERMINAL = ["completed", "failed", "aborted", "interrupted"];
 
 function ensurePolling() {
   if (!polling) polling = setInterval(tick, 1000);
@@ -181,6 +182,9 @@ async function tick() {
     } else if (job.state === "aborted" && job.id === lastSubmittedId) {
       $("#progress-stage").textContent = "Aborted";
       showError("Analysis was cancelled before completing.");
+    } else if (job.state === "interrupted" && job.id === lastSubmittedId) {
+      $("#progress-stage").textContent = "Interrupted";
+      showError("Analysis was interrupted by a server restart. Submit again to resume or re-run.");
     } else if (job.state === "failed" && job.id === lastSubmittedId) {
       showError(job.error || "Analysis failed.");
     }

@@ -117,6 +117,7 @@ def write_run_status(
     status: str,
     review: Optional[Dict[str, Any]] = None,
     degradations: Optional[List[str]] = None,
+    models_used: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Persist the latest run outcome for a symbol (best-effort).
 
@@ -140,6 +141,8 @@ def write_run_status(
         payload["review"] = review
     if degradations:
         payload["degradations"] = list(degradations)
+    if models_used:
+        payload["models_used"] = models_used
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload), encoding="utf-8")

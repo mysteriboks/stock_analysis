@@ -109,9 +109,10 @@ def _table(rows: Sequence[Sequence[str]], header: bool = True) -> str:
     if header and len(cells) > cols:
         head = ", ".join(cells[:cols])
         cells = [f"table.header({head})"] + cells[cols:]
+    col_spec = "(auto, 1fr)" if (cols == 2 and not numeric[1]) else str(cols)
     return (
         "#table(\n"
-        f"  columns: {cols},\n"
+        f"  columns: {col_spec},\n"
         '  stroke: (x, y) => if y == 0 { (bottom: 0.6pt + rgb("#4a5a70")) }'
         ' else { (bottom: 0.3pt + rgb("#e6eaf1")) },\n'
         "  inset: (x: 5pt, y: 4pt),\n"
@@ -481,25 +482,27 @@ def _forecast_table(model: ReportModel) -> str:
 def _peer_table(model: ReportModel) -> str:
     """Comparable multiples side by side, rendered from data.
 
-    The note printed a one-column table of the subject's own multiples and
-    then described peers in prose — "cheaper than Cisco and SAP" — with no
-    figures behind the claim. The numbers exist for every peer; they only had
-    to be laid out. Built here rather than asked of the model so no figure is
-    transcribed twice.
+    Only columns with at least one numeric value are included so missing
+    provider fields (e.g. blank EV/EBITDA) never render as empty columns.
     """
     rows = model.peers()
     if len(rows) < 2:
         return ""
-    header = [
-        "Company",
-        "Mkt cap ($B)",
-        "P/E",
-        "Fwd P/E",
-        "EV/EBITDA",
-        "FCF yield",
-        "Op margin",
-        "Rev growth",
+    metric_cols = [
+        ("Mkt cap ($B)", "market_cap_b", "", 1),
+        ("P/E", "pe_ttm", "x", 1),
+        ("Fwd P/E", "fwd_pe", "x", 1),
+        ("EV/EBITDA", "ev_to_ebitda", "x", 1),
+        ("FCF yield", "fcf_yield_pct", "%", 1),
+        ("Op margin", "operating_margin_pct", "%", 1),
+        ("Rev growth", "revenue_growth_pct", "%", 1),
     ]
+    active_cols = [
+        spec
+        for spec in metric_cols
+        if any(isinstance(r.get(spec[1]), (int, float)) for r in rows)
+    ]
+    header = ["Company"] + [spec[0] for spec in active_cols]
     body = []
     for r in rows:
 
@@ -508,16 +511,8 @@ def _peer_table(model: ReportModel) -> str:
             return f"{v:,.{digits}f}{suffix}" if isinstance(v, (int, float)) else "—"
 
         body.append(
-            [
-                f"{r.get('symbol', '')}{' (subject)' if r.get('is_subject') else ''}",
-                _f("market_cap_b"),
-                _f("pe_ttm", "x"),
-                _f("fwd_pe", "x"),
-                _f("ev_to_ebitda", "x"),
-                _f("fcf_yield_pct", "%"),
-                _f("operating_margin_pct", "%"),
-                _f("revenue_growth_pct", "%"),
-            ]
+            [f"{r.get('symbol', '')}{' (subject)' if r.get('is_subject') else ''}"]
+            + [_f(key, suffix, digits) for _, key, suffix, digits in active_cols]
         )
     return (
         "\n== Comparable companies\n\n"
@@ -529,14 +524,18 @@ def _peer_table(model: ReportModel) -> str:
 
 
 def _appendix(model: ReportModel) -> str:
-    parts = ["#pagebreak()\n= Appendix\n\n== Rating definitions\n\n"]
-    parts.append(_table([["Rating", "Meaning"]] + [list(r) for r in _RATING_KEY]))
-    horizon = str(model.rec.get("time_horizon") or "").strip()
-    if horizon:
-        parts.append(f"\nRatings apply over a {_esc(horizon)} horizon.\n")
+    parts = ["#pagebreak()\n= Appendix\n\n"]
+    rating_clean = str(model.rating or "").strip().upper()
+    if rating_clean and rating_clean not in {"N/A", "NOT RATED", "NONE"}:
+        parts.append("== Rating definitions\n\n")
+        parts.append(_table([["Rating", "Meaning"]] + [list(r) for r in _RATING_KEY]))
+        horizon = str(model.rec.get("time_horizon") or "").strip()
+        if horizon:
+            parts.append(f"\nRatings apply over a {_esc(horizon)} horizon.\n")
 
     parts.append("\n== Risk and confidence scales\n\n")
     parts.append(_table([["Risk level", "Meaning"]] + [list(r) for r in _RISK_KEY]))
+    parts.append("\n#v(8pt)\n")
     parts.append(
         _table([["Confidence", "Meaning"]] + [list(r) for r in _CONFIDENCE_KEY])
     )
@@ -584,8 +583,8 @@ def _appendix(model: ReportModel) -> str:
             )
         else:
             parts.append(
-                "No valuation model could be produced for this run, so no "
-                "house target is published.\n"
+                "Not Rated / No Price Target — no quantitative valuation target "
+                "is published for this security.\n"
             )
 
     parts.append("\n== Basis and disclosures\n\n")
@@ -630,7 +629,7 @@ _PREAMBLE = """
     #FOOTER_LEFT #h(1fr) Page #counter(page).display("1 of 1", both: true)
   ],
 )
-#set text(font: ("Helvetica", "Liberation Sans", "DejaVu Sans"), size: 9.3pt,
+#set text(font: ("Arial", "Liberation Sans", "DejaVu Sans"), size: 9.3pt,
           fill: ink, lang: "en")
 // Hyphenation off: Typst's automatic word-breaks at a justified line end
 // ("artificial-intelli-\\ngence") are typeset correctly but read as broken

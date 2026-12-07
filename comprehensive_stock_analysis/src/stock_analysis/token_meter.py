@@ -24,6 +24,7 @@ _requests = 0
 # cheap-flash-vs-strong-synthesis tradeoff. Keys appear only for categories
 # that actually ran.
 _by_category: Dict[str, Dict[str, int]] = {}
+_models_used: Dict[str, Dict[str, Any]] = {}
 
 
 def reset() -> None:
@@ -34,6 +35,24 @@ def reset() -> None:
             _totals[f] = 0
         _requests = 0
         _by_category.clear()
+        _models_used.clear()
+
+
+def record_model(
+    agent_name: str,
+    provider: str,
+    model: str,
+    reasoning_effort: Optional[str] = None,
+) -> None:
+    """Record the resolved LLM configuration used by ``agent_name`` in this run."""
+    if not agent_name:
+        return
+    with _lock:
+        _models_used[agent_name] = {
+            "provider": provider,
+            "model": model,
+            "reasoning_effort": reasoning_effort,
+        }
 
 
 def add(usage: Any, category: Optional[str] = None) -> None:
@@ -68,11 +87,12 @@ def add(usage: Any, category: Optional[str] = None) -> None:
 
 
 def snapshot() -> Dict[str, Any]:
-    """Current run totals as a plain dict (plus per-category buckets)."""
+    """Current run totals as a plain dict (plus per-category buckets & models)."""
     with _lock:
         snap = dict(_totals)
         snap["successful_requests"] = _requests
         snap["by_category"] = {cat: dict(vals) for cat, vals in _by_category.items()}
+        snap["models_used"] = {name: dict(info) for name, info in _models_used.items()}
         return snap
 
 

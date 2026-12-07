@@ -149,8 +149,12 @@ class JobManager:
         or scheduled submissions never pile up duplicate work."""
         with self._lock:
             existing = self._find_coalescible(
-                symbol, depth, use_cache=use_cache, resume=resume,
-                llm_provider=llm_provider, model=model,
+                symbol,
+                depth,
+                use_cache=use_cache,
+                resume=resume,
+                llm_provider=llm_provider,
+                model=model,
             )
             if existing is not None:
                 return existing
@@ -359,6 +363,15 @@ class JobManager:
                     job.symbol,
                     exc,
                 )
+            _logger.info(
+                "[job-start] id=%s symbol=%s depth=%s override_provider=%s "
+                "override_model=%s",
+                job.id,
+                job.symbol,
+                job.depth,
+                job.llm_provider or "default",
+                job.model or "default",
+            )
             app = StockAnalysisApp(
                 llm_provider=job.llm_provider,
                 model=job.model,
@@ -438,6 +451,7 @@ class JobManager:
                     pending_state,
                     review=job.review,
                     degradations=job.degradations,
+                    models_used=job.token_usage.get("models_used") or None,
                 )
             except Exception:  # status persistence is best-effort
                 pass
@@ -622,6 +636,7 @@ class JobManager:
             "progress": round(float(prog), 3),
             "queue_position": self._queue_position(job),
             "token_usage": token_usage,
+            "models_used": dict(token_usage.get("models_used") or {}),
             "llm_calls": llm_calls,
             "error": job.error,
             "result_ready": job.state == "completed",

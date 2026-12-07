@@ -1,14 +1,18 @@
 """Base agent class with centralised LLM configuration resolution."""
 
+import logging
 import os
 import re
 from typing import Any, Dict, List, Optional
 
 from crewai import LLM, Agent
 
+from .. import token_meter
 from ..config.loader import AgentConfig, config_loader
 from ..config.settings import settings
 from ..llm_budget import check_and_increment
+
+_logger = logging.getLogger(__name__)
 
 # Matches OpenAI's 400 when a model only accepts the default temperature, e.g.
 # "Unsupported value: 'temperature' does not support 0 with this model."
@@ -415,6 +419,20 @@ class BaseAgent:
             # per agent preserves that reusable prefix and, on routed models,
             # improves affinity to the provider holding the warm cache.
             extra_params["prompt_cache_key"] = f"stock-analysis:{self.agent_name}"
+
+        _logger.info(
+            "[llm-config] agent=%s provider=%s model=%s reasoning_effort=%s",
+            self.agent_name,
+            provider,
+            litellm_model,
+            self._resolved.get("reasoning_effort"),
+        )
+        token_meter.record_model(
+            self.agent_name,
+            provider=provider,
+            model=litellm_model,
+            reasoning_effort=self._resolved.get("reasoning_effort"),
+        )
 
         return _with_budget(
             _with_llm_param_fallbacks(

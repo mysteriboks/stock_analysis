@@ -971,7 +971,14 @@ def _write_run_report(symbol: str, gaps: List[Tuple[str, str]]) -> Optional[Path
 
     Best-effort: a failure here must never cost the user their report.
     """
-    if not gaps:
+    try:
+        from .. import token_meter
+
+        models_used = dict(token_meter.snapshot().get("models_used") or {})
+    except Exception:
+        models_used = {}
+
+    if not gaps and not models_used:
         return None
     path = (
         Path(settings.report_output_dir)
@@ -986,6 +993,22 @@ def _write_run_report(symbol: str, gaps: List[Tuple[str, str]]) -> Optional[Path
         "Operator notes on data provenance and coverage for this analysis. "
         "Not part of the client-facing report.",
         "",
+    ]
+    if models_used:
+        lines += [
+            "## Models used",
+            "",
+            "| Agent | Provider | Model | Reasoning Effort |",
+            "| --- | --- | --- | --- |",
+        ]
+        for agent_name, info in models_used.items():
+            effort = info.get("reasoning_effort") or "—"
+            lines.append(
+                f"| `{agent_name}` | {info.get('provider') or '—'} | "
+                f"`{info.get('model') or '—'}` | {effort} |"
+            )
+        lines.append("")
+    lines += [
         "## Why data was unavailable",
         "",
         "Recorded where the fetch happened, so a missing API key is "
@@ -2193,7 +2216,9 @@ class ReportGeneratorTool(BaseTool):
         if sectors:
             # Zero-weight sectors are rows of empty bars, not information.
             top = sorted(
-                ((k, v) for k, v in sectors.items() if v), key=lambda kv: kv[1], reverse=True
+                ((k, v) for k, v in sectors.items() if v),
+                key=lambda kv: kv[1],
+                reverse=True,
             )[:10]
             sector_chart_svg = Markup(
                 bar_chart_svg(

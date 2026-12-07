@@ -493,7 +493,35 @@ class ReportModel:
         return tiles
 
     def peers(self) -> List[Dict[str, Any]]:
-        return [p for p in (self.chart.get("peers") or []) if isinstance(p, dict)]
+        """Comparable rows with the subject reconciled to the note's own figures.
+
+        A provider's peer table and its quote endpoint frequently refresh on
+        slightly different schedules (e.g. $1.75T / 537.1x vs. cover $1.79T /
+        536.8x). Reconcile the subject row to the cover snapshot / key_stats so
+        the comps table never contradicts page 1.
+        """
+        ks = self.chart.get("key_stats") or {}
+        ks_pe = _num(ks.get("pe_ratio"))
+        ks_fwd = _num(ks.get("fwd_pe"))
+        out: List[Dict[str, Any]] = []
+        for p in self.chart.get("peers") or []:
+            if not isinstance(p, dict):
+                continue
+            row = dict(p)
+            is_subj = bool(row.get("is_subject")) or (
+                str(row.get("symbol") or "").upper() == self.symbol
+            )
+            if is_subj:
+                if self.price is not None:
+                    row["current_price"] = round(self.price, 2)
+                if self.market_cap is not None:
+                    row["market_cap_b"] = round(self.market_cap / 1e9, 1)
+                if ks_pe is not None:
+                    row["pe_ttm"] = round(ks_pe, 1)
+                if ks_fwd is not None:
+                    row["fwd_pe"] = round(ks_fwd, 1)
+            out.append(row)
+        return out
 
     def catalysts(self) -> List[Tuple[str, str]]:
         """Dated events still ahead of the note's own as-of date.

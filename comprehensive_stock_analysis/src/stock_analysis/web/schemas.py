@@ -63,6 +63,7 @@ class JobState(BaseModel):
     queue_position: int = 0
     # Totals are ints; by_category maps category → its own totals dict.
     token_usage: Dict[str, Any] = Field(default_factory=dict)
+    models_used: Dict[str, Any] = Field(default_factory=dict)
     llm_calls: int = 0
     error: Optional[str] = None
     result_ready: bool = False
