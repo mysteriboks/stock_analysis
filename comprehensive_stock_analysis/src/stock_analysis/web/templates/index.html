@@ -206,6 +206,11 @@
                 <input id="settings-llm-model" name="model" list="settings-llm-models" type="text" placeholder="Configured default" />
                 <datalist id="settings-llm-models"></datalist>
               </div>
+              <div class="settings-divider settings-section-head">
+                <h2>Models by task</h2>
+                <p>Optional per-stage overrides (leave blank to inherit the global selection or configured defaults).</p>
+              </div>
+              <div id="settings-category-grid" class="settings-category-grid"></div>
               <div class="settings-actions">
                 <button type="submit" class="btn btn-primary">Save settings</button>
                 <button id="settings-reset" type="button" class="btn btn-secondary">Use configured defaults</button>

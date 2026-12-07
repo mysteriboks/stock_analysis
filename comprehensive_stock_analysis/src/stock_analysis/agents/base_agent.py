@@ -521,3 +521,17 @@ class BaseAgent:
     def get_resolved_llm_config(self) -> Dict[str, Any]:
         """Expose the resolved LLM config (useful for debugging/logging)."""
         return dict(self._resolved)
+
+    def apply_category_overrides(
+        self, category_models: Optional[Dict[str, Dict[str, str]]]
+    ) -> None:
+        """Apply per-run category provider/model overrides on top of resolved config."""
+        cat = self._resolved.get("category")
+        if not cat or not category_models:
+            return
+        override = category_models.get(cat) or {}
+        if override.get("provider"):
+            self._resolved["provider"] = override["provider"]
+        if override.get("model"):
+            self._resolved["model"] = override["model"]
+        self._llm = None

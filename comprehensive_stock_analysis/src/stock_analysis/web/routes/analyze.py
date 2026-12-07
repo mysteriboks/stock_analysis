@@ -33,6 +33,23 @@ def _hours_since_last_run(symbol: str) -> Optional[float]:
         return None
 
 
+def _last_run_is_resumable(symbol: str) -> bool:
+    """True when the prior run failed, was aborted, or finished incomplete."""
+    try:
+        from .. import _paths
+        from ..reports_index import _read_json
+
+        status = _read_json(_paths.status_path(symbol)) or {}
+        state = status.get("status")
+        if state in ("failed", "aborted"):
+            return True
+        if state == "completed" and bool(status.get("degradations")):
+            return True
+    except Exception:
+        return False
+    return False
+
+
 @router.post("/analyze", response_model=AnalyzeResponse, status_code=202)
 def submit_analysis(req: AnalyzeRequest) -> AnalyzeResponse:
     # A full analysis costs a full set of LLM calls and the underlying data
@@ -49,14 +66,26 @@ def submit_analysis(req: AnalyzeRequest) -> AnalyzeResponse:
                 detail=f"{req.symbol} was analyzed {age:.1f} hours ago.",
             )
 
+    cat_models = (
+        {
+            cat: ov.model_dump(exclude_none=True)
+            for cat, ov in req.category_models.items()
+        }
+        if req.category_models
+        else None
+    )
+    effective_resume = req.resume or (
+        req.use_cache and not req.force and _last_run_is_resumable(req.symbol)
+    )
     job = manager.submit(
         req.symbol,
         req.depth,
         req.asset_type,
         req.use_cache,
-        resume=req.resume,
+        resume=effective_resume,
         llm_provider=req.llm_provider,
         model=req.model,
+        category_models=cat_models,
     )
     return AnalyzeResponse(job_id=job.id, state=job.state)
 

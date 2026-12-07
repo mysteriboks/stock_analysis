@@ -120,6 +120,7 @@ class Settings(BaseSettings):
     # Hard per-run LLM-call cap — safety stop against runaway agent loops.
     # ~2x a worst-case legitimate deep run; a normal standard run uses <60.
     max_llm_calls_per_run: int = Field(300, validation_alias="MAX_LLM_CALLS_PER_RUN")
+    max_llm_tokens_per_run: int = Field(0, validation_alias="MAX_LLM_TOKENS_PER_RUN")
     # Soft quota alert — log a WARNING when a run's total tokens exceed this.
     # 0 disables. Provider-agnostic (tokens, not a hard-coded price table).
     llm_token_alert: int = Field(0, validation_alias="LLM_TOKEN_ALERT")

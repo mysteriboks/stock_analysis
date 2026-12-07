@@ -99,6 +99,7 @@ class Job:
     use_cache: bool
     llm_provider: Optional[str] = None
     model: Optional[str] = None
+    category_models: Optional[Dict[str, Dict[str, str]]] = None
     # True = reuse specialist stage outputs already on disk instead of paying
     # for them again. Set when refreshing a run that finished incomplete.
     resume: bool = False
@@ -184,6 +185,7 @@ class JobManager:
         resume: bool = False,
         llm_provider: Optional[str] = None,
         model: Optional[str] = None,
+        category_models: Optional[Dict[str, Dict[str, str]]] = None,
     ) -> Job:
         """Enqueue an analysis. If an equal-or-deeper run for the same symbol is
         already queued/running, return that job instead (coalescing) so repeated
@@ -196,6 +198,7 @@ class JobManager:
                 resume=resume,
                 llm_provider=llm_provider,
                 model=model,
+                category_models=category_models,
             )
             if existing is not None:
                 return existing
@@ -207,6 +210,7 @@ class JobManager:
                 use_cache=use_cache,
                 llm_provider=llm_provider,
                 model=model,
+                category_models=category_models,
                 resume=resume,
                 origin=origin,
                 estimated_total_seconds=_estimate_total_seconds(depth, resume=resume),
@@ -226,6 +230,7 @@ class JobManager:
         resume: bool,
         llm_provider: Optional[str],
         model: Optional[str],
+        category_models: Optional[Dict[str, Dict[str, str]]] = None,
     ) -> Optional[Job]:
         """A queued/running job for *symbol* whose depth covers *depth* (caller
         must hold the lock)."""
@@ -244,6 +249,7 @@ class JobManager:
                 # intent even though the symbol and depth happen to match.
                 and job.use_cache == use_cache
                 and job.resume == resume
+                and job.category_models == category_models
             ):
                 return job
         return None
@@ -425,6 +431,7 @@ class JobManager:
                 asset_type=job.asset_type,
                 use_data_cache=job.use_cache,
                 resume=job.resume,
+                category_models=job.category_models,
             )
             result = app.analyze_stock(job.symbol)
             job.result = result

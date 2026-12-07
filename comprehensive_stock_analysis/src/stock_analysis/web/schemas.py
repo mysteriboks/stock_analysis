@@ -9,6 +9,22 @@ from ..symbols import safe_symbol
 
 # Ticker / fund symbol: 1–10 chars, uppercase letters, digits, dot, hyphen.
 _SYMBOL_RE = r"^[A-Z][A-Z0-9.\-]{0,9}$"
+_CATEGORY_KEYS = Literal["extraction", "quantitative", "narrative", "synthesis"]
+
+
+class CategoryModelOverride(BaseModel):
+    """Per-category provider/model override (both optional)."""
+
+    provider: Optional[str] = Field(None, max_length=64)
+    model: Optional[str] = Field(None, max_length=160)
+
+    @field_validator("provider", "model", mode="before")
+    @classmethod
+    def _blank_to_none(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        value = str(v).strip()
+        return value or None
 
 
 class AnalyzeRequest(BaseModel):
@@ -20,6 +36,7 @@ class AnalyzeRequest(BaseModel):
     use_cache: bool = True
     llm_provider: Optional[str] = Field(None, max_length=64)
     model: Optional[str] = Field(None, max_length=160)
+    category_models: Optional[Dict[_CATEGORY_KEYS, CategoryModelOverride]] = None
     # Reuse specialist stage outputs already on disk and re-run only what is
     # missing. Set when refreshing a run that finished incomplete, so the user
     # does not pay again for the stages that already succeeded.
@@ -45,6 +62,16 @@ class AnalyzeRequest(BaseModel):
             return None
         value = str(v).strip()
         return value or None
+
+    @field_validator("category_models")
+    @classmethod
+    def _strip_empty_categories(
+        cls, v: Optional[Dict[_CATEGORY_KEYS, CategoryModelOverride]]
+    ) -> Optional[Dict[_CATEGORY_KEYS, CategoryModelOverride]]:
+        if not v:
+            return None
+        cleaned = {k: ov for k, ov in v.items() if ov.provider or ov.model}
+        return cleaned or None
 
 
 class JobState(BaseModel):

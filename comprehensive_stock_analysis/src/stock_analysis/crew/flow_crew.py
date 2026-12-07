@@ -357,11 +357,13 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         asset_type: str = "auto",
         use_data_cache: bool = True,
         resume: bool = False,
+        category_models: Optional[Dict[str, Dict[str, str]]] = None,
         **kwargs: Any,
     ):
         super().__init__(**kwargs)
         self._llm_provider = llm_provider  # None = read from config
         self._model = model
+        self._category_models = category_models
         self._raw_asset_type = asset_type
         self._use_data_cache = use_data_cache  # False = force a fresh data pull
         # True = reuse specialist stage outputs already on disk (see
@@ -371,7 +373,9 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
     # ── helpers ───────────────────────────────────────────────────────────────
 
     def _make_agent(self, cls: type) -> Any:
-        return cls(self._llm_provider, self._model).get_agent()
+        inst = cls(self._llm_provider, self._model)
+        inst.apply_category_overrides(self._category_models)
+        return inst.get_agent()
 
     def _advisor_on_specialized_model(self, agent: Any) -> bool:
         """True when the advisor's resolved model differs from the global one.

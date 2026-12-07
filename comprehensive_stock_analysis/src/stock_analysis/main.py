@@ -99,9 +99,11 @@ class StockAnalysisApp:
         asset_type: str = "auto",
         use_data_cache: bool = True,
         resume: bool = False,
+        category_models: Optional[Dict[str, Dict[str, str]]] = None,
     ):
         self.llm_provider = llm_provider
         self.model = model
+        self.category_models = category_models
         self.depth = depth
         self.asset_type = asset_type
         self.crew = StockAnalysisFlow(
@@ -110,6 +112,7 @@ class StockAnalysisApp:
             asset_type=asset_type,
             use_data_cache=use_data_cache,
             resume=resume,
+            category_models=category_models,
         )
 
     def analyze_stock(self, symbol: str, **kwargs: Any) -> Dict[str, Any]:

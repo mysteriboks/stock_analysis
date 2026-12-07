@@ -46,8 +46,35 @@ def llm_options() -> Dict[str, Any]:
         if provider == default_provider and default_model not in models:
             models.insert(0, default_model)
         providers.append({"id": provider, "label": provider.title(), "models": models})
+    category_meta = [
+        ("extraction", "Extraction", "Data collection & structuring"),
+        (
+            "quantitative",
+            "Quantitative",
+            "Technical, fundamental & risk analysis",
+        ),
+        (
+            "narrative",
+            "Narrative",
+            "Sentiment, market, industry, competitor & macro",
+        ),
+        ("synthesis", "Synthesis", "Investment advisor & report generation"),
+    ]
+    categories = []
+    for cat_id, label, desc in category_meta:
+        cat_cfg = llm_config.categories.get(cat_id) or {}
+        categories.append(
+            {
+                "id": cat_id,
+                "label": label,
+                "description": desc,
+                "default_provider": cat_cfg.get("provider") or default_provider,
+                "default_model": cat_cfg.get("model") or default_model,
+            }
+        )
     return {
         "default_provider": default_provider,
         "default_model": default_model,
         "providers": providers,
+        "categories": categories,
     }

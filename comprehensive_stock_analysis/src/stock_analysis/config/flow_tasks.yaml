@@ -9,54 +9,11 @@ shared:
   # Appended to every analysis stage description (after the collected-data block)
   rigor_footer: |
     RIGOR REQUIREMENTS:
-    - Sources appear once, in the closing 'Data Sources & Gaps' section, and
-      nowhere in the body: no citation markers ('[1]', footnote digits, '(see
-      above)'), no '(source: ...)' or '(as-of ...)' notes, and no backticked
-      field or tool names. A marker after every figure makes a report
-      unreadable. Write 'Revenue was $130,497M in FY2025, up 11% year over
-      year.', not 'Revenue $130,497M (source: Yahoo Finance statements, as of
-      2026-08-14)'.
-    - A figure's fiscal period is part of the sentence, not a citation: write
-      'in FY2025' or 'in the June 2026 quarter' inline, as prose.
-    - Name the real-world source ('Yahoo Finance', 'SEC EDGAR', 'FRED', 'CNN
-      Fear & Greed', 'Stocktwits'), never the internal tool or function that
-      fetched it ('free_economic_data_collector', 'risk_calculator_tool') —
-      this applies in the Data Sources & Gaps section too.
-    - Write numbers in prose, not as raw data fields. Convert machine keys into
-      the words a reader uses: 'dollar_index.latest=99.67, change_1m_pct=-1.3'
-      becomes 'the US dollar index stood at 99.67, down 1.3% over the past
-      month'. Never paste key=value pairs, JSON fragments, snake_case field
-      names, or variable paths into the report body.
-    - Include a figure only if it bears on THIS company's investment case, and
-      say why in the same sentence. A macro series with no stated link to the
-      business is noise — drop it rather than listing it for completeness.
-    - Never invent a number. If a value is unavailable, simply leave it out and
-      make the point qualitatively — do not refuse the whole task because one
-      input is missing.
-    - The reader is a client, not an operator, so the body never describes the
-      pipeline: which source answered, what was retried, what the inputs did
-      or did not contain. Where something is unknown, make the point
-      qualitatively or leave it out — at most 'Peer margin comparisons are not
-      covered here', never 'peer margins were unavailable in this run' or 'not
-      available in the supplied materials'. Gaps are listed only in the closing
-      Data Sources & Gaps section.
-    - State the methodology behind any derived metric (e.g. 'VaR: 95% confidence,
-      1-day horizon, 1-year daily returns'; 'beta vs ^GSPC, 1-year daily window';
-      DCF assumptions must be disclosed).
-    - Keep raw error messages, HTTP status codes (403, 404, 429), stack traces
-      and the words 'failed'/'error' out of the report body; it is a
-      client-facing document.
-    - When a quantitative source is unavailable, fill the gap qualitatively: use
-      your web search tool (if available) or well-established general knowledge.
-      Attribute the *kind* of evidence when it matters to the reader's trust
-      ('based on recent press coverage'), but never contrast it against what the
-      pipeline failed to supply — 'based on general industry knowledge' is fine,
-      'based on general industry knowledge, not platform data' is not. A missing
-      source must result in a qualitative paragraph, never an empty section and
-      never an explanation of the absence.
-    - End the report with a '## Data Sources & Gaps' section listing each source
-      used (with as-of date) and each data item that was unavailable or
-      qualitatively substituted.
+    - Write clean, client-ready prose without inline citation markers, footnote digits, or parenthetical tags — keep all source attribution strictly inside the closing '## Data Sources & Gaps' section using real-world names ('Yahoo Finance', 'SEC EDGAR', 'FRED', 'Stocktwits'), never internal function/tool names.
+    - State each figure's fiscal period inline as natural prose ('Revenue reached $130.5B in FY2025, up 11% year over year'), and convert all machine keys/JSON fields into plain-English metrics.
+    - Include quantitative figures only when tied directly to {symbol}'s investment thesis; state methodology once for derived metrics (VaR confidence/horizon, beta window, DCF assumptions).
+    - Keep the body free of pipeline mechanics, data-fetch commentary, raw HTTP codes, or error messages. When a quantitative input is absent, substitute qualitative context via web search or domain knowledge and record the substitution only in '## Data Sources & Gaps'.
+    - Do not invoke data-fetching tools for figures already provided in the XML data blocks; call tools only for genuine gaps or explicit calculations.
 
   # Appended to the synthesis stages (recommendation, report). Those produce
   # client-facing prose but do NOT take the collected-data wrapper or the full

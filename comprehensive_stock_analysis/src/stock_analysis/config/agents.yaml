@@ -20,7 +20,7 @@ data_collector:
     call transcripts, news, and analyst commentary.
   verbose: false
   allow_delegation: false
-  max_iter: 3
+  max_iter: 2
   llm_config:
     max_tokens: 12000
 
