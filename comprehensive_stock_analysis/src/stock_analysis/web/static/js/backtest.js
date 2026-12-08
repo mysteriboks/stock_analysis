@@ -34,6 +34,7 @@ let activeCharts = [];
 let currentResult = null;
 let currentTrades = [];
 let equityLogScale = false;
+let equityShowExcess = false;
 let pendingHandoff = null;
 
 function destroyCharts() {
@@ -170,6 +171,7 @@ function makeLineChart(canvas, labels, datasets, yFormatter) {
 }
 
 function renderOverview(res) {
+  destroyCharts();
   const root = $("#bt-tab-overview");
   root.innerHTML = "";
   const m = res.metrics || {};
@@ -205,6 +207,18 @@ function renderOverview(res) {
 
   const eqCanvas = el("canvas");
   const ddCanvas = el("canvas");
+  const excessBtn = el(
+    "button",
+    {
+      type: "button",
+      class: equityShowExcess ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm",
+      onclick: () => {
+        equityShowExcess = !equityShowExcess;
+        renderOverview(res);
+      },
+    },
+    "Excess (Strat − SPY)"
+  );
   const scaleBtn = el(
     "button",
     {
@@ -223,7 +237,12 @@ function renderOverview(res) {
     el(
       "div",
       { class: "panel bt-chart-panel" },
-      el("div", { class: "panel-head" }, el("h3", {}, "Equity Curve (Base = 100)"), scaleBtn),
+      el(
+        "div",
+        { class: "panel-head" },
+        el("h3", {}, "Equity Curve (Base = 100)"),
+        el("div", { style: "display:flex;gap:6px;align-items:center" }, excessBtn, scaleBtn)
+      ),
       el("div", { class: "bt-chart-box" }, eqCanvas)
     ),
     el(
@@ -239,44 +258,71 @@ function renderOverview(res) {
   const eq = m.equity_curve || [];
   const bm = m.benchmark_curve || [];
   if (eq.length && typeof Chart !== "undefined") {
+    const datasets = [
+      {
+        label: res.model_name || "Strategy",
+        data: eq.map((p) => p.value),
+        borderColor: th.accent,
+        backgroundColor: th.accent + "22",
+        borderWidth: 2,
+        pointRadius: 0,
+        tension: 0.15,
+      },
+      {
+        label: "SPY",
+        data: bm.map((p) => p.value),
+        borderColor: th.faint,
+        borderDash: [5, 4],
+        borderWidth: 1.75,
+        pointRadius: 0,
+        tension: 0.15,
+      },
+    ];
+    const scales = {
+      x: { ticks: { color: th.faint, maxTicksLimit: 10 }, grid: { color: th.grid } },
+      y: {
+        type: equityLogScale ? "logarithmic" : "linear",
+        ticks: { color: th.faint, callback: (v) => fmtNum(v, 0) },
+        grid: { color: th.grid },
+      },
+    };
+    if (equityShowExcess && bm.length) {
+      const bmByDate = new Map(bm.map((p) => [p.date, p.value]));
+      const excessData = eq.map((p) =>
+        bmByDate.has(p.date) ? Number((p.value - bmByDate.get(p.date)).toFixed(2)) : null
+      );
+      datasets.push({
+        label: "Excess (Strat − SPY)",
+        data: excessData,
+        yAxisID: "y1",
+        borderColor: th.pos,
+        backgroundColor: th.pos + "1a",
+        fill: true,
+        borderWidth: 1.5,
+        pointRadius: 0,
+        tension: 0.15,
+      });
+      scales.y1 = {
+        position: "right",
+        grid: { drawOnChartArea: false },
+        ticks: {
+          color: th.pos,
+          callback: (v) => (v > 0 ? `+${fmtNum(v, 0)}` : fmtNum(v, 0)),
+        },
+      };
+    }
     const ch = new Chart(eqCanvas.getContext("2d"), {
       type: "line",
       data: {
         labels: eq.map((p) => p.date),
-        datasets: [
-          {
-            label: res.model_name || "Strategy",
-            data: eq.map((p) => p.value),
-            borderColor: th.accent,
-            backgroundColor: th.accent + "22",
-            borderWidth: 2,
-            pointRadius: 0,
-            tension: 0.15,
-          },
-          {
-            label: "SPY",
-            data: bm.map((p) => p.value),
-            borderColor: th.faint,
-            borderDash: [5, 4],
-            borderWidth: 1.75,
-            pointRadius: 0,
-            tension: 0.15,
-          },
-        ],
+        datasets,
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: { legend: { labels: { color: th.text, boxWidth: 12 } } },
-        scales: {
-          x: { ticks: { color: th.faint, maxTicksLimit: 10 }, grid: { color: th.grid } },
-          y: {
-            type: equityLogScale ? "logarithmic" : "linear",
-            ticks: { color: th.faint, callback: (v) => fmtNum(v, 0) },
-            grid: { color: th.grid },
-          },
-        },
+        scales,
       },
     });
     activeCharts.push(ch);

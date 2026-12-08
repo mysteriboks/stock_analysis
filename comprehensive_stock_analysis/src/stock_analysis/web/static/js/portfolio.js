@@ -1,6 +1,7 @@
 // Portfolio view: transactions ledger, live-priced positions, value/benchmark
 // charts, allocation donut, and an "advisor vs position" panel.
 import { $, el, fetchJSON, fmtNum, fmtMoney, badgeClass, theme, navigate, makeSortable } from "./util.js";
+import { toast } from "./ui.js";
 
 let charts = [];
 let recBySymbol = {};
@@ -74,7 +75,7 @@ async function onAddTransaction(ev) {
     $("#tx-fees").value = ""; $("#tx-note").value = "";
     await Promise.all([loadTransactions(), loadDashboard()]);
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
 }
 

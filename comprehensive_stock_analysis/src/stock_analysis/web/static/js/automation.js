@@ -1,5 +1,6 @@
 // Automation view: scheduled re-analysis + alert rules CRUD.
 import { $, el, fetchJSON } from "./util.js";
+import { toast } from "./ui.js";
 
 const CRON_PRESETS = [
   { label: "Daily at 6pm (weekdays)", value: "0 18 * * 1-5" },
@@ -97,7 +98,7 @@ async function onCreateSchedule(ev) {
     $("#schedule-symbol").value = "";
     await loadSchedules();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
 }
 
@@ -105,7 +106,7 @@ async function onToggleSchedule(id, enabled) {
   try {
     await fetchJSON(`/api/schedules/${id}/toggle?enabled=${enabled}`, { method: "POST" });
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
   await loadSchedules();
 }
@@ -211,7 +212,7 @@ async function onCreateRule(ev) {
     if ($("#rule-csuite")) $("#rule-csuite").checked = false;
     await loadRules();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
 }
 
@@ -219,7 +220,7 @@ async function onToggleRule(id, enabled) {
   try {
     await fetchJSON(`/api/rules/${id}/toggle?enabled=${enabled}`, { method: "POST" });
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
   await loadRules();
 }

@@ -1,5 +1,6 @@
 // Watchlist: add/remove symbols, see latest rec + freshness, analyze one or all.
 import { $, el, fetchJSON, fmtNum, fmtMoney, badgeClass, navigate, sparkline, theme, timeAgo, debounce, attachSortHeaders, sortByAccessor } from "./util.js";
+import { toast } from "./ui.js";
 
 let watchlist = [];
 let historyBySymbol = {};
@@ -59,12 +60,12 @@ async function onRefreshPrices() {
     const data = await fetchJSON("/api/watchlist/quotes");
     liveQuotes = data.quotes || {};
     if (!Object.keys(liveQuotes).length) {
-      alert("Live price refresh requires a Polygon API key to be configured.");
+      toast("Live price refresh requires a Polygon API key to be configured.", { type: "info" });
       return;
     }
     render();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   } finally {
     btn.disabled = false;
   }
@@ -88,7 +89,7 @@ async function onAdd(ev) {
     notesInput.value = "";
     await loadWatchlist();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   } finally {
     btn.disabled = false;
   }
@@ -99,7 +100,7 @@ async function onRemove(symbol) {
     await fetchJSON(`/api/watchlist/${symbol}`, { method: "DELETE" });
     await loadWatchlist();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
 }
 
@@ -112,7 +113,7 @@ async function onAnalyzeOne(symbol) {
     });
     if (await refreshJobChips()) ensurePolling();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   }
 }
 
@@ -127,7 +128,7 @@ async function onAnalyzeAll() {
     });
     if (await refreshJobChips()) ensurePolling();
   } catch (err) {
-    alert(err.message);
+    toast(err.message, { type: "error" });
   } finally {
     btn.disabled = false;
   }

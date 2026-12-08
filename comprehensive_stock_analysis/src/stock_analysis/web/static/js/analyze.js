@@ -10,6 +10,7 @@
 // beside it. Cancellation happens only when the user clicks Cancel.
 import { $, $$, fetchJSON, fmtNum, navigate } from "./util.js";
 import { getLLMSelection } from "./settings.js";
+import { confirmModal } from "./ui.js";
 
 let polling = null;
 let liveTicker = null;
@@ -133,7 +134,12 @@ export async function startAnalysis(payload) {
     // decide, rather than either refusing outright or silently spending.
     if (err.status === 409) {
       $("#progress-card").classList.add("hidden");
-      if (window.confirm(`${err.message}\n\nRe-run anyway?`)) {
+      const rerun = await confirmModal({
+        title: `Re-run ${payload.symbol} analysis?`,
+        message: `${err.message} Re-run anyway?`,
+        confirmLabel: "Re-run anyway",
+      });
+      if (rerun) {
         return startAnalysis({ ...payload, force: true });
       }
       navigate(`#/report/${payload.symbol}`);
