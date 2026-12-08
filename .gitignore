@@ -17,17 +17,49 @@ env/
 # Environment / secrets
 .env
 *.env
+.env.*
+!.env.example
 
-# Test / coverage artefacts
+# Test / lint / coverage artefacts
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.hypothesis/
 .coverage
+.coverage.*
 htmlcov/
 coverage.xml
 
-# Reports and data outputs
+# Reports, logs, and local data stores
 reports/
 logs/
 data/
+.tool_cache/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.log
+*.log.*
+
+# Scratch / temp files
+*.tmp
+*.bak
+*.orig
+ui_modernization_plan.md
+
+# Local AI / coding agent configs
+.claude/
+.codex/
+.cursor/
+.gemini/
+.aider*
 
 # IDE
 .vscode/
@@ -35,5 +67,8 @@ data/
 *.swp
 *.swo
 
-# macOS
+# OS artifacts
 .DS_Store
+._*
+Thumbs.db
+Desktop.ini
