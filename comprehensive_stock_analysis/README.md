@@ -141,7 +141,6 @@ comprehensive_stock_analysis/
 │                        #   analysis/calculation/portfolio/backtest tools, cache, _http,
 │                        #   report_model.py, report_tools.py (HTML), pdf_report.py (Typst PDF), self_review.py
 ├── tests/               # Network-free unit & FastAPI integration suite
-├── docs/                # Architecture & phase design specs
 ├── docker-compose.yml   # app + Redis + PostgreSQL
 ├── Dockerfile
 ├── pyproject.toml

@@ -52,7 +52,12 @@ data/
 *.tmp
 *.bak
 *.orig
-ui_modernization_plan.md
+
+# Internal design, plan, and spec docs (kept local only)
+comprehensive_stock_analysis/docs/
+*_plan.md
+*_PLAN.md
+*_SPEC.md
 
 # Local AI / coding agent configs
 .claude/
