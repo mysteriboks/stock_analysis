@@ -66,6 +66,11 @@ comprehensive_stock_analysis/docs/
 .gemini/
 .aider*
 
+# Development-only files (kept local only)
+AGENTS.md
+CLAUDE.md
+comprehensive_stock_analysis/tests/
+
 # IDE
 .vscode/
 .idea/

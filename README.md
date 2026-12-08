@@ -28,9 +28,6 @@ python -m stock_analysis.web
 # Run CLI analysis
 python -m stock_analysis.main AAPL
 python -m stock_analysis.main DRAM --depth standard
-
-# Run test suite
-pytest tests/ -q
 ```
 
-See [comprehensive_stock_analysis/README.md](comprehensive_stock_analysis/README.md) for full configuration, API endpoints, Quant CLI commands, and Docker instructions, and [AGENTS.md](AGENTS.md) for developer architecture notes.
+See [comprehensive_stock_analysis/README.md](comprehensive_stock_analysis/README.md) for full configuration, API endpoints, Quant CLI commands, and Docker instructions.

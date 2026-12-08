@@ -108,17 +108,13 @@ Single-user FastAPI + no-build vanilla JS/Chart.js workspace with persistent lef
 
 ---
 
-## Testing & Linting
+## Linting
 
 Run from `comprehensive_stock_analysis/` using the project `.venv` (which pins `crewai==1.14.5`):
 
 ```bash
-pytest tests/ -q
-pytest tests/test_self_review.py tests/test_etf_holdings.py tests/test_pdf_report.py
-pytest tests/test_web_jobs.py tests/test_quant_dossier.py tests/test_web_dossier.py
-
-black --check src/ tests/
-isort --check src/ tests/
+black --check src/
+isort --check src/
 flake8 src/
 ```
 
@@ -140,7 +136,6 @@ comprehensive_stock_analysis/
 │   └── tools/           # data collectors, yf_summaries, etf_holdings (SEC N-PORT), providers router,
 │                        #   analysis/calculation/portfolio/backtest tools, cache, _http,
 │                        #   report_model.py, report_tools.py (HTML), pdf_report.py (Typst PDF), self_review.py
-├── tests/               # Network-free unit & FastAPI integration suite
 ├── docker-compose.yml   # app + Redis + PostgreSQL
 ├── Dockerfile
 ├── pyproject.toml
