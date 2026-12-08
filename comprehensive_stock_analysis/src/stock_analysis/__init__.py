@@ -1,14 +1,13 @@
 """
-Comprehensive Stock Analysis Solution
+EquityLens
 
-A production-ready agent-based stock analysis solution using CrewAI framework.
-This package provides comprehensive analysis of stocks including fundamentals,
-technical analysis, market sentiment, risk assessment, and investment recommendations.
+Local-first multi-agent equity and ETF research platform: a CrewAI analysis
+pipeline, a Parquet + DuckDB quantitative sidecar, and a FastAPI web workspace.
 """
 
 __version__ = "0.1.0"
-__author__ = "Stock Analysis Team"
-__email__ = "team@stockanalysis.com"
+__author__ = "EquityLens contributors"
+__license__ = "MIT"
 
 __all__ = [
     "Settings",

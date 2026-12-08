@@ -1,43 +1,34 @@
 services:
   app:
     build: .
-    container_name: stock-analysis-app
+    container_name: equitylens-app
     environment:
       - PYTHONPATH=/app/src
       - PYTHONUNBUFFERED=1
-      # Point at the sibling services, not localhost
+      - WEB_HOST=0.0.0.0
+      - WEB_PORT=8000
+      # Point at the sibling service, not localhost
       - REDIS_URL=redis://redis:6379/0
-      - DATABASE_URL=postgresql://stock_analysis:stock_analysis_password@db:5432/stock_analysis
     env_file:
       - .env
+    ports:
+      # Published on the host loopback only — the web UI is single-user/local.
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./data:/app/data
       - ./reports:/app/reports
       - ./logs:/app/logs
     depends_on:
       - redis
-      - db
     command: ["python", "-m", "stock_analysis.web"]
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
-    container_name: stock-analysis-redis
+    container_name: equitylens-redis
     volumes:
       - redis_data:/data
     restart: unless-stopped
 
-  db:
-    image: postgres:15-alpine
-    container_name: stock-analysis-db
-    environment:
-      - POSTGRES_DB=stock_analysis
-      - POSTGRES_USER=stock_analysis
-      - POSTGRES_PASSWORD=stock_analysis_password
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    restart: unless-stopped
-
 volumes:
   redis_data:
-  postgres_data:

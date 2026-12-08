@@ -1,7 +1,7 @@
 """Comprehensive single-stock dossier aggregator (Quant + Disclosures + Financials).
 
 Reads local Parquet/SQLite stores first so any equity in the universe renders an
-instant Stock Meadow-style multi-tab dossier with zero LLM calls, enriched best-
+instant institutional-style multi-tab dossier with zero LLM calls, enriched best-
 effort with live earnings/news and any existing CrewAI analysis artifact.
 """
 

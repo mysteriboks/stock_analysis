@@ -3,14 +3,14 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "comprehensive-stock-analysis"
+name = "equitylens"
 version = "0.1.0"
-description = "A production-ready multi-agent stock analysis solution built on CrewAI 1.x with Flow-based orchestration"
+description = "EquityLens: local-first multi-agent equity & ETF research platform (CrewAI, Parquet + DuckDB quant sidecar, FastAPI web workspace)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [
-    {name = "Stock Analysis Team", email = "team@stockanalysis.com"},
+    {name = "EquityLens contributors"},
 ]
 keywords = ["stock", "analysis", "finance", "crewai", "ai", "agents"]
 classifiers = [
@@ -78,11 +78,14 @@ dev = [
     "ipykernel>=6.25.0",
 ]
 
+[project.scripts]
+equitylens = "stock_analysis.main:main"
+equitylens-web = "stock_analysis.web.__main__:main"
+
 [project.urls]
-Homepage = "https://github.com/stock-analysis/comprehensive-stock-analysis"
-Documentation = "https://comprehensive-stock-analysis.readthedocs.io"
-Repository = "https://github.com/stock-analysis/comprehensive-stock-analysis.git"
-Issues = "https://github.com/stock-analysis/comprehensive-stock-analysis/issues"
+Homepage = "https://github.com/mysteriboks/stock_analysis"
+Repository = "https://github.com/mysteriboks/stock_analysis.git"
+Issues = "https://github.com/mysteriboks/stock_analysis/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/stock_analysis"]

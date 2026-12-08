@@ -279,12 +279,14 @@ _HTML_TEMPLATE = """\
   <div class="title-block">
     <h1>{{ company_name or symbol }}
     {% if company_name and company_name != symbol %}
-    <span style="color:var(--ink-faint); font-weight:400">({{ symbol }})</span>{% endif %}</h1>
+    <span style="color:var(--ink-faint); font-weight:400">({{ symbol }})</span>
+    {%- endif %}</h1>
     <div
     class="subtitle">
         {{ "ETF Research Report" if asset_type == "etf" else "Equity Research Report" }}
     {% if price_as_of %} &bull; Prices as of {{ price_as_of }}{% endif %}
-    {% if latest_filing_date %} &bull; Filings as of {{ latest_filing_date }}{% endif %}</div>
+    {% if latest_filing_date %} &bull; Filings as of {{ latest_filing_date }}
+    {%- endif %}</div>
   </div>
 </div>
 <div class="chips">
@@ -567,7 +569,9 @@ _HTML_TEMPLATE = """\
     <td>{{ h.get('Symbol') or h.get('symbol') or '—' }}</td>
     <td>{{ h.get('Name') or h.get('name') or '—' }}</td>
     {# yfinance's "Holding Percent" is a fraction (0.0687 = 6.87%). #}
-    <td>{% if h.get('Holding Percent') is number %}{{ "%.2f%%"|format(h['Holding Percent'] * 100) }}
+    <td>
+        {%- if h.get('Holding Percent') is number %}
+        {{- "%.2f%%"|format(h['Holding Percent'] * 100) }}
         {%- elif h.get('weight_pct') is number %}{{ "%.2f%%"|format(h['weight_pct']) }}
         {%- else %}{{ h.get('% of Net Assets') or '—' }}{% endif %}</td>
   </tr>

@@ -13,7 +13,7 @@
       document.documentElement.setAttribute("data-theme", t);
     })();
   </script>
-  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script defer src="/static/vendor/chart.umd.min.js"></script>
 </head>
 <body>
   <div class="app" id="app">
@@ -1038,6 +1038,12 @@ python -m stock_analysis.quant build-pit-store</pre>
           </div>
           <div id="rule-empty" class="empty-state hidden">No alert rules yet.</div>
         </section>
+        <footer class="app-disclaimer muted" role="contentinfo">
+          EquityLens provides research and analytical tooling for informational and educational
+          purposes only. It is not investment, legal, or tax advice. Data may be delayed,
+          incomplete, or inaccurate, and AI-generated content may contain errors &mdash; verify
+          independently before making decisions.
+        </footer>
       </main>
     </div>
   </div>

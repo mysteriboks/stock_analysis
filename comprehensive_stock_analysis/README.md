@@ -36,7 +36,7 @@ A local-first equity and ETF research platform built on **CrewAI 1.x**, a **Parq
 
 ```bash
 cd comprehensive_stock_analysis
-pip install -e ".[dev]"
+pip install -e .
 ```
 
 Configure at least one LLM credential in `.env`:
@@ -54,10 +54,11 @@ POLYGON_API_KEY=                # optional (quotes, daily bars, grouped daily)
 
 ```bash
 # Launch the local Web UI → http://127.0.0.1:8000
-python -m stock_analysis.web
+equitylens-web                       # or: python -m stock_analysis.web
 python -m stock_analysis.web --port 9000
 
 # Single stock or ETF analysis
+equitylens AAPL                      # or: python -m stock_analysis.main AAPL
 python -m stock_analysis.main AAPL
 python -m stock_analysis.main AAPL --depth deep
 python -m stock_analysis.main AAPL --no-cache
@@ -136,11 +137,29 @@ comprehensive_stock_analysis/
 │   └── tools/           # data collectors, yf_summaries, etf_holdings (SEC N-PORT), providers router,
 │                        #   analysis/calculation/portfolio/backtest tools, cache, _http,
 │                        #   report_model.py, report_tools.py (HTML), pdf_report.py (Typst PDF), self_review.py
-├── docker-compose.yml   # app + Redis + PostgreSQL
+├── docker-compose.yml   # app + Redis
 ├── Dockerfile
 ├── pyproject.toml
 └── requirements.txt
 ```
+
+---
+
+## Docker
+
+```bash
+cp .env.example .env            # add your LLM key and SEC_EDGAR_EMAIL
+docker compose up --build       # web UI → http://127.0.0.1:8000 (host loopback only)
+docker compose run --rm app python -m stock_analysis.main AAPL
+```
+
+The stack runs the app plus an optional Redis cache. Reports, data, and logs persist to `./reports`, `./data`, and `./logs`.
+
+---
+
+## License
+
+Released under the [MIT License](../LICENSE). Bundled assets, dependency licenses, and third-party data-source terms are listed in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ---
 

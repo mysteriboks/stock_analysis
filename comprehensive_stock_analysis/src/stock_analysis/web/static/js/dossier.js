@@ -1,4 +1,4 @@
-// Stock Meadow-grade 10-tab Equity Dossier (#/report/<SYMBOL>).
+// Institutional 10-tab Equity Dossier (#/report/<SYMBOL>).
 // Works instantly for every stock in the quant snapshot/universe even before an
 // AI report is generated, while layering CrewAI report content seamlessly.
 import {
@@ -293,7 +293,7 @@ function renderActiveTab() {
   else if (activeTab === "filing_ai") renderFilingAndAiTab(host, d);
 }
 
-/* ── TAB 1: Overview (Stock Meadow Layout) ───────────────────────────────── */
+/* ── TAB 1: Overview (Research Layout) ────────────────────────────────── */
 
 function filterBarsByRange(bars, range) {
   if (!bars.length || range === "ALL") return bars;

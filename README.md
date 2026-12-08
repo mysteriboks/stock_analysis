@@ -20,14 +20,22 @@ All commands run from `comprehensive_stock_analysis/`:
 
 ```bash
 cd comprehensive_stock_analysis
-pip install -e ".[dev]"
+pip install -e .
 
 # Launch the local Web UI → http://127.0.0.1:8000
-python -m stock_analysis.web
+equitylens-web                  # or: python -m stock_analysis.web
 
 # Run CLI analysis
-python -m stock_analysis.main AAPL
-python -m stock_analysis.main DRAM --depth standard
+equitylens AAPL                 # or: python -m stock_analysis.main AAPL
+equitylens DRAM --depth standard
 ```
 
 See [comprehensive_stock_analysis/README.md](comprehensive_stock_analysis/README.md) for full configuration, API endpoints, Quant CLI commands, and Docker instructions.
+
+---
+
+## License & Disclaimer
+
+EquityLens is released under the [MIT License](LICENSE). Bundled assets, dependency licenses, and third-party data-source terms are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+EquityLens is research and analytical tooling for informational and educational purposes only. It is not investment, legal, or tax advice.

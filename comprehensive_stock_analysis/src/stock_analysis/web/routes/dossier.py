@@ -1,4 +1,4 @@
-"""Single-stock Stock Meadow-style comprehensive dossier endpoint."""
+"""Single-stock comprehensive multi-tab dossier endpoint."""
 
 from __future__ import annotations
 

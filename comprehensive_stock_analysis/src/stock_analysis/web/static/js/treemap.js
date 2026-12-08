@@ -1,5 +1,5 @@
 // Pure vanilla-JS Squarified Universe Treemap rendered on DPR-scaled <canvas>.
-// Stock Meadow-inspired visual exploration: group by Sector or Market-Cap Tier,
+// Universe map visual exploration: group by Sector or Market-Cap Tier,
 // size by Market Cap / Equal / Score, color by Composite Score or 6M Momentum,
 // click group header to zoom, hover for details, click stock tile to audit/jump.
 import { el, fmtMoney, fmtNum, theme } from "./util.js";

@@ -1,4 +1,4 @@
-// Pure-SVG financial Sankey flow diagram (Stock Meadow-style):
+// Pure-SVG financial Sankey flow diagram:
 // Income Statement (Revenue -> Costs & Profit), Cash Flow (Cash in, cash out),
 // and Balance Sheet (What it owns, what it owes). Zero external deps.
 import { el, fmtCompact, theme } from "./util.js";
