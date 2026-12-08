@@ -125,6 +125,9 @@ function buildDashboard() {
 
   const sent = chart.sentiment_snapshot || {};
   if (Object.values(sent).some((v) => v !== null && v !== undefined)) host.append(sentimentTiles(sent));
+  if (isEtf && ((chart.etf_profile || {}).top_holdings || []).length) {
+    host.append(etfHoldingsPanel(chart.etf_profile.top_holdings));
+  }
   if ((chart.peers || []).length) host.append(peersTable(chart.peers));
   if (!isEtf) {
     host.append(filingDiffPanel(symbol));
@@ -712,6 +715,27 @@ function peerRow(p) {
     el("td", {}, fmtNum(p.pe_ttm, 1)), el("td", {}, fmtNum(p.fwd_pe, 1)),
     el("td", {}, p.revenue_growth_pct != null ? fmtNum(p.revenue_growth_pct, 1) : "—"),
     el("td", {}, p.operating_margin_pct != null ? fmtNum(p.operating_margin_pct, 1) : "—"));
+}
+
+function etfHoldingsPanel(rawHoldings) {
+  const rows = (rawHoldings || []).map((h, idx) => {
+    const sym = h.Symbol || h.symbol || "—";
+    const name = h.Name || h.name || "—";
+    const hp = h["Holding Percent"];
+    const wp = h.weight_pct;
+    const w = typeof hp === "number" ? (Math.abs(hp) <= 1 ? hp * 100 : hp) : wp;
+    return el("tr", {},
+      el("td", { class: "num muted" }, String(idx + 1)),
+      el("td", {}, el("strong", {}, sym)),
+      el("td", {}, name),
+      el("td", { class: "num" }, typeof w === "number" ? `${w.toFixed(2)}%` : "—"));
+  });
+  return el("div", { class: "panel" },
+    el("h3", {}, "Top holdings"),
+    el("div", { style: "margin-top:12px" },
+      el("table", { class: "peers" },
+        el("thead", {}, el("tr", {}, ["#", "Symbol", "Holding", "Weight"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...rows))));
 }
 
 function peersTable(peers) {

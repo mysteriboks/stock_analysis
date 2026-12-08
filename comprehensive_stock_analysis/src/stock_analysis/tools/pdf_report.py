@@ -561,6 +561,89 @@ def _peer_table(model: ReportModel) -> str:
     )
 
 
+def _etf_holdings_table(model: ReportModel) -> str:
+    """Top 10 ETF holdings table rendered from normalized chart_data.etf_profile."""
+    rows = model.etf_holdings[:10]
+    if not rows:
+        return ""
+    all_rows = model.etf_all_holdings
+    body = [
+        [
+            r["symbol"] or "—",
+            r["name"] or "—",
+            f"{r['weight_pct']:.2f}%" if r.get("weight_pct") is not None else "—",
+        ]
+        for r in rows
+    ]
+    weights = [r["weight_pct"] for r in rows if r.get("weight_pct") is not None]
+    note = ""
+    if weights:
+        if len(all_rows) > len(rows):
+            note = (
+                f"\n#text(7.5pt, fill: muted)[Top {len(rows)} of {len(all_rows)} "
+                f"holdings represent {sum(weights):.1f}% of net assets. "
+                "See the full holdings schedule on a separate page below.]\n"
+            )
+        else:
+            note = (
+                f"\n#text(7.5pt, fill: muted)[Top {len(rows)} holdings represent "
+                f"{sum(weights):.1f}% of net assets.]\n"
+            )
+    return (
+        "\n#block(breakable: false)[\n"
+        "== Top holdings\n\n"
+        + _table([["Symbol", "Holding", "Weight"]] + body)
+        + note
+        + "]\n"
+    )
+
+
+def _etf_full_holdings_page(model: ReportModel) -> str:
+    """Separate dedicated page listing all disclosed ETF holdings."""
+    all_rows = model.etf_all_holdings
+    if model.asset_type != "etf" or not all_rows:
+        return ""
+    meta = model.etf_holdings_meta
+    src_raw = str(meta.get("source") or "").strip()
+    src_label = (
+        "SEC Form N-PORT"
+        if src_raw == "sec_nport"
+        else ("FMP" if src_raw == "fmp" else "Market data")
+    )
+    as_of = str(meta.get("as_of") or "").strip()
+    subtitle_bits = [f"{len(all_rows)} positions"]
+    if as_of:
+        subtitle_bits.append(f"as of {as_of}")
+    subtitle_bits.append(f"source: {src_label}")
+
+    has_val = any(r.get("value_usd") is not None for r in all_rows)
+    header = ["#", "Symbol", "Holding", "Category", "Weight"]
+    if has_val:
+        header.append("Value ($M)")
+
+    body: List[List[str]] = []
+    for idx, r in enumerate(all_rows, start=1):
+        row = [
+            str(idx),
+            r.get("symbol") or "—",
+            r.get("name") or "—",
+            r.get("asset_category") or "—",
+            f"{r['weight_pct']:.2f}%" if r.get("weight_pct") is not None else "—",
+        ]
+        if has_val:
+            v = r.get("value_usd")
+            row.append(f"${v / 1e6:,.1f}" if isinstance(v, (int, float)) else "—")
+        body.append(row)
+
+    return (
+        "\n#pagebreak()\n"
+        "= Full holdings schedule\n\n"
+        f"#text(8pt, fill: muted)[{_inline(' · '.join(subtitle_bits))}.]\n\n"
+        + _table([header] + body)
+        + "\n"
+    )
+
+
 def _appendix(model: ReportModel) -> str:
     parts = ["#pagebreak()\n= Appendix\n\n"]
     rating_clean = str(model.rating or "").strip().upper()
@@ -747,9 +830,26 @@ def build_typst_source(
     # section, so it appeared twice — once on page 1 and again at the top of
     # page 2.
     used: set = {"relative"} if "relative" in charts else set()
-    for title, body in model.sections:
+    has_holds_section = any(
+        "holds" in t.lower() or "holding" in t.lower() for t, _ in model.sections
+    )
+    holdings_rendered = False
+    for idx, (title, body) in enumerate(model.sections):
         src.append(f"\n= {_inline(title)}\n\n")
         src.append(markdown_to_typst(body))
+        low = title.lower()
+        if (
+            model.asset_type == "etf"
+            and model.etf_holdings
+            and not holdings_rendered
+            and (
+                "holds" in low
+                or "holding" in low
+                or (not has_holds_section and idx == 0)
+            )
+        ):
+            src.append(_etf_holdings_table(model))
+            holdings_rendered = True
         low = title.lower()
         if model.target_bridge_required and (
             "valuation" in low or "recommendation" in low
@@ -816,6 +916,7 @@ def build_typst_source(
                 f'#figure(image("{charts[name]}", width: 100%){tail})\n#v(6pt)\n'
             )
 
+    src.append(_etf_full_holdings_page(model))
     src.append(_appendix(model))
     return "".join(src)
 

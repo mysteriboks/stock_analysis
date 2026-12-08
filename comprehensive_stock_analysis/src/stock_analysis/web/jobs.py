@@ -32,6 +32,7 @@ _logger = logging.getLogger(__name__)
 _ACTIVE_STATES = ("queued", "running")
 _DEPTH_RANK = {"quick": 0, "standard": 1, "deep": 2}
 _DEFAULT_DURATION_SECONDS = {"quick": 90.0, "standard": 210.0, "deep": 360.0}
+_STAGE_SHARES = {"data": 0.12, "specialists": 0.66, "synthesis": 0.13, "report": 0.09}
 
 # Python sets a process-global flag at interpreter shutdown, after which every
 # ThreadPoolExecutor.submit() — ours and litellm's alike — raises this. An
@@ -49,18 +50,38 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-def _estimate_total_seconds(depth: str, resume: bool = False) -> float:
-    """Estimate total run time from recent DB history, falling back to depth priors."""
+def estimate_analysis_duration(depth: str, resume: bool = False) -> Dict[str, Any]:
+    """Return overall and stage-level duration estimates (seconds) for a run."""
+    source = "default"
+    total: Optional[float] = None
     try:
         from . import db
 
         val = db.median_job_duration_seconds(depth, resume=resume)
         if val is not None and val > 0:
-            return round(val, 1)
+            total = round(val, 1)
+            source = "history"
     except Exception:
         pass
-    base = _DEFAULT_DURATION_SECONDS.get(depth, 210.0)
-    return round(base * (0.5 if resume else 1.0), 1)
+    if total is None:
+        base = _DEFAULT_DURATION_SECONDS.get(depth, 210.0)
+        total = round(base * (0.5 if resume else 1.0), 1)
+    return {
+        "depth": depth,
+        "resume": resume,
+        "source": source,
+        "estimated_total_seconds": total,
+        "stage_estimates": {
+            k: round(total * share, 1) for k, share in _STAGE_SHARES.items()
+        },
+    }
+
+
+def _estimate_total_seconds(depth: str, resume: bool = False) -> float:
+    """Estimate total run time from recent DB history, falling back to depth priors."""
+    return float(
+        estimate_analysis_duration(depth, resume=resume)["estimated_total_seconds"]
+    )
 
 
 def _estimate_remaining_seconds(

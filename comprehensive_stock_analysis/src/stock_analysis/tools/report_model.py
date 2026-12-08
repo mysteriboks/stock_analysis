@@ -62,6 +62,53 @@ def split_sections(markdown: str) -> List[Tuple[str, str]]:
     return out
 
 
+def normalize_etf_holdings(raw_holdings: Any) -> List[Dict[str, Any]]:
+    """Normalize yfinance/FMP ETF holdings into {symbol, name, weight_pct}."""
+    if not isinstance(raw_holdings, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in raw_holdings:
+        if not isinstance(item, dict):
+            continue
+        sym = str(item.get("Symbol") or item.get("symbol") or "").strip()
+        name = str(
+            item.get("Name") or item.get("name") or item.get("holdingName") or ""
+        ).strip()
+        if not sym and not name:
+            continue
+        weight_pct: Optional[float] = None
+        hp = _num(item.get("Holding Percent"))
+        wp = _num(item.get("weight_pct"))
+        if hp is not None:
+            weight_pct = round(hp * 100.0 if abs(hp) <= 1.0 else hp, 2)
+        elif wp is not None:
+            weight_pct = round(wp, 2)
+        else:
+            raw_pct = item.get("% of Net Assets")
+            if raw_pct is not None:
+                cleaned = _num(str(raw_pct).replace("%", "").strip())
+                if cleaned is not None:
+                    weight_pct = round(cleaned, 2)
+        row: Dict[str, Any] = {
+            "symbol": sym,
+            "name": name,
+            "weight_pct": weight_pct,
+        }
+        val_usd = _num(item.get("value_usd"))
+        if val_usd is not None:
+            row["value_usd"] = round(val_usd, 2)
+        if item.get("cusip"):
+            row["cusip"] = str(item["cusip"]).strip()
+        if item.get("asset_category"):
+            row["asset_category"] = str(item["asset_category"]).strip()
+        out.append(row)
+    out.sort(
+        key=lambda r: (r["weight_pct"] is not None, r["weight_pct"] or 0.0),
+        reverse=True,
+    )
+    return out
+
+
 class ReportModel:
     """Everything a renderer needs about one symbol's finished run."""
 
@@ -565,6 +612,29 @@ class ReportModel:
     def is_renderable(self) -> bool:
         """Enough to produce a document at all."""
         return bool(self.narrative or self.rec or self.chart)
+
+    @property
+    def etf_all_holdings(self) -> List[Dict[str, Any]]:
+        """Full normalized ETF holdings list sorted by weight descending."""
+        etf = self.chart.get("etf_profile") or {}
+        raw = etf.get("holdings") or etf.get("top_holdings")
+        return normalize_etf_holdings(raw)
+
+    @property
+    def etf_holdings(self) -> List[Dict[str, Any]]:
+        """Top 10 normalized ETF holdings sorted by weight descending."""
+        return self.etf_all_holdings[:10]
+
+    @property
+    def etf_holdings_meta(self) -> Dict[str, Any]:
+        """Metadata (as_of, source, total_count) for the ETF holdings schedule."""
+        etf = self.chart.get("etf_profile") or {}
+        all_rows = self.etf_all_holdings
+        return {
+            "as_of": etf.get("holdings_as_of") or "",
+            "source": etf.get("holdings_source") or "",
+            "total_count": int(etf.get("holdings_count") or len(all_rows)),
+        }
 
 
 _METHOD_RE = re.compile(r"(\d+)y growth \+ (\d+)y fade to ([\d.]+)%")

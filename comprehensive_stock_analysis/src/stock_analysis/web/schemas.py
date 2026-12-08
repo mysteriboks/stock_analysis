@@ -109,6 +109,14 @@ class AnalyzeResponse(BaseModel):
     state: str
 
 
+class DurationEstimateResponse(BaseModel):
+    depth: str
+    resume: bool = False
+    source: Literal["history", "default"]
+    estimated_total_seconds: float
+    stage_estimates: Dict[str, float] = Field(default_factory=dict)
+
+
 class QueueItem(BaseModel):
     id: str
     symbol: str

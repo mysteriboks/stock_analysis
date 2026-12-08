@@ -152,6 +152,7 @@
                 <label class="check" style="grid-column:auto"><input id="resume_stages" type="checkbox" /> Resume finished stages</label>
               </div>
               <button id="run-btn" type="submit" class="btn btn-primary">Run analysis</button>
+              <div id="analyze-estimate" class="analyze-estimate" aria-live="polite"></div>
             </form>
           </div>
 
@@ -177,6 +178,7 @@
               <span class="chip"><b id="progress-pct">0%</b> complete</span>
               <span class="chip"><b id="progress-elapsed" class="num">0s</b> elapsed</span>
               <span class="chip hidden" id="progress-eta-chip"><b id="progress-eta" class="num">—</b> <span id="progress-eta-label">remaining</span></span>
+              <span class="chip hidden" id="progress-total-chip"><b id="progress-est-total" class="num">—</b> est. total</span>
               <span class="chip"><b id="progress-tokens" class="num">0</b> tokens</span>
               <span class="chip"><b id="progress-calls" class="num">0</b> LLM calls</span>
             </div>

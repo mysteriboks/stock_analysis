@@ -21,6 +21,7 @@ import pandas as pd
 
 from ..config.settings import settings
 from ..symbols import safe_symbol
+from ..tools.report_model import normalize_etf_holdings
 from ..web import _paths, db
 from .backtest.pit_store import load_benchmarks
 from .prices import load_prices
@@ -1261,10 +1262,41 @@ def build_stock_dossier(
             scoring_source = "report_metrics"
 
     html_path = _paths.html_path(sym)
+    etf_profile = dict((chart_data or {}).get("etf_profile") or {})
+    asset_type = str(
+        (chart_data or {}).get("asset_type") or ("etf" if etf_profile else "stock")
+    )
+    etf_all_holdings = normalize_etf_holdings(
+        etf_profile.get("holdings") or etf_profile.get("top_holdings")
+    )
+    if asset_type == "etf" and len(etf_all_holdings) < 10 and include_live:
+        try:
+            from ..tools.etf_holdings import (
+                fetch_sec_etf_holdings,
+                merge_sec_into_etf_profile,
+            )
+
+            sec_etf = fetch_sec_etf_holdings(
+                sym,
+                fund_name=company_name,
+                fund_family=etf_profile.get("fund_family"),
+            )
+            if sec_etf.get("holdings"):
+                etf_profile = merge_sec_into_etf_profile(etf_profile, sec_etf)
+                etf_all_holdings = normalize_etf_holdings(etf_profile.get("holdings"))
+        except Exception:
+            pass
+    etf_holdings = etf_all_holdings[:10]
 
     return {
         "symbol": sym,
         "name": company_name,
+        "asset_type": asset_type,
+        "etf_profile": etf_profile or None,
+        "etf_holdings": etf_holdings,
+        "etf_all_holdings": etf_all_holdings,
+        "etf_holdings_as_of": etf_profile.get("holdings_as_of") or None,
+        "etf_holdings_source": etf_profile.get("holdings_source") or None,
         "exchange": exchange_str,
         "sic": str((snap_row or uni_row or {}).get("sic") or ""),
         "cik": cik,

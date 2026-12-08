@@ -1,13 +1,19 @@
 """Run-submission and job-status endpoints."""
 
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 
 from ...config.settings import settings
-from ..jobs import manager
-from ..schemas import AnalyzeRequest, AnalyzeResponse, JobState, QueueResponse
+from ..jobs import estimate_analysis_duration, manager
+from ..schemas import (
+    AnalyzeRequest,
+    AnalyzeResponse,
+    DurationEstimateResponse,
+    JobState,
+    QueueResponse,
+)
 
 router = APIRouter(prefix="/api", tags=["analyze"])
 
@@ -88,6 +94,15 @@ def submit_analysis(req: AnalyzeRequest) -> AnalyzeResponse:
         category_models=cat_models,
     )
     return AnalyzeResponse(job_id=job.id, state=job.state)
+
+
+@router.get("/analyze/estimate", response_model=DurationEstimateResponse)
+def get_analysis_estimate(
+    depth: Literal["quick", "standard", "deep"] = "standard",
+    resume: bool = False,
+) -> DurationEstimateResponse:
+    """Return expected overall and per-stage runtime before launching a job."""
+    return DurationEstimateResponse(**estimate_analysis_duration(depth, resume=resume))
 
 
 @router.get("/jobs", response_model=QueueResponse)

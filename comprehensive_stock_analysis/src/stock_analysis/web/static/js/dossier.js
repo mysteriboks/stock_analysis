@@ -185,6 +185,7 @@ export async function renderDossier(symbol) {
   }
 
   wireHeaderActions(d);
+  rebuildTabBar();
   renderActiveTab();
 }
 
@@ -221,11 +222,20 @@ function wireHeaderActions(d) {
   }
 }
 
-export function initDossierChrome() {
+function visibleTabs() {
+  const d = cachedDossier;
+  const allH = (d && (d.etf_all_holdings || d.etf_holdings)) || [];
+  const isEtf = Boolean(d && (d.asset_type === "etf" || d.etf_profile || allH.length));
+  if (!isEtf) return TABS;
+  const label = allH.length ? `Holdings (${allH.length})` : "Holdings";
+  return [TABS[0], { id: "holdings", label }, ...TABS.slice(1)];
+}
+
+function rebuildTabBar() {
   const bar = $("#dossier-tabs");
   if (!bar) return;
   bar.innerHTML = "";
-  for (const t of TABS) {
+  for (const t of visibleTabs()) {
     bar.append(
       el(
         "button",
@@ -243,6 +253,10 @@ export function initDossierChrome() {
       )
     );
   }
+}
+
+export function initDossierChrome() {
+  rebuildTabBar();
   window.addEventListener("themechange", () => {
     if (cachedDossier && $("#view-report")?.classList.contains("is-active")) {
       renderActiveTab();
@@ -267,6 +281,7 @@ function renderActiveTab() {
   const d = cachedDossier;
 
   if (activeTab === "overview") renderOverviewTab(host, d);
+  else if (activeTab === "holdings") renderHoldingsTab(host, d);
   else if (activeTab === "news") renderNewsTab(host, d);
   else if (activeTab === "scoring") renderScoringTab(host, d);
   else if (activeTab === "insiders") renderInsidersTab(host, d);
@@ -376,6 +391,12 @@ function renderOverviewTab(host, d) {
 
   // 2. Price & Chart + 52w Range + 8 Key Figures
   host.append(buildPriceOverviewCard(d, m));
+
+  // 2b. ETF Top Holdings (when security is an ETF or has holdings data)
+  const isEtf = d.asset_type === "etf" || Boolean(d.chart_data?.etf_profile);
+  if (isEtf || (d.etf_holdings || []).length) {
+    host.append(buildEtfHoldingsCard(d));
+  }
 
   // 3. Scoring Model Card (Green-tinted)
   if (d.primary_audit || (d.scoring_models || []).length) {
@@ -832,6 +853,291 @@ function buildLatestNewsCard(d) {
           })
         )
       : el("p", { class: "muted" }, "No live headlines fetched. Click the News tab to view headlines.")
+  );
+}
+
+function buildEtfHoldingsCard(d) {
+  const allHoldings = (d.etf_all_holdings && d.etf_all_holdings.length)
+    ? d.etf_all_holdings
+    : (d.etf_holdings && d.etf_holdings.length)
+      ? d.etf_holdings
+      : ((d.chart_data?.etf_profile?.top_holdings || []).map((h) => {
+          const hp = h["Holding Percent"];
+          const wp = h.weight_pct;
+          const w = typeof hp === "number" ? Number((Math.abs(hp) <= 1 ? hp * 100 : hp).toFixed(2))
+            : (typeof wp === "number" ? Number(wp.toFixed(2)) : null);
+          return { symbol: h.Symbol || h.symbol || "", name: h.Name || h.name || "", weight_pct: w };
+        }).filter((h) => h.symbol || h.name));
+
+  const holdings = allHoldings.slice(0, 10);
+  const weights = holdings.map((h) => h.weight_pct).filter((w) => typeof w === "number" && w > 0);
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const maxWeight = Math.max(...weights, 1);
+
+  const badge = holdings.length
+    ? el(
+        "div",
+        { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+        el(
+          "span",
+          { class: "chip num" },
+          totalWeight > 0
+            ? `Top ${holdings.length}${allHoldings.length > holdings.length ? ` of ${allHoldings.length}` : ""} · ${totalWeight.toFixed(1)}% of fund`
+            : `Top ${holdings.length}`
+        ),
+        allHoldings.length > holdings.length || allHoldings.length > 0
+          ? el(
+              "button",
+              {
+                type: "button",
+                class: "btn btn-ghost btn-sm",
+                onclick: () => {
+                  activeTab = "holdings";
+                  syncTabBar();
+                  renderActiveTab();
+                },
+              },
+              `View all ${allHoldings.length} holdings →`
+            )
+          : null
+      )
+    : null;
+
+  if (!holdings.length) {
+    return el(
+      "div",
+      { class: "panel dos-card" },
+      sectionHead("🧺", "blue", "Top Holdings", "Constituents & portfolio concentration"),
+      el("p", { class: "muted" }, "Top holdings data was not reported by the market-data provider for this ETF.")
+    );
+  }
+
+  return el(
+    "div",
+    { class: "panel dos-card" },
+    sectionHead("🧺", "blue", "Top Holdings", "Largest underlying positions & portfolio weight", badge),
+    el(
+      "div",
+      { style: "overflow-x:auto" },
+      el(
+        "table",
+        { class: "peers" },
+        el(
+          "thead",
+          {},
+          el("tr", {}, el("th", {}, "#"), el("th", {}, "Symbol"), el("th", {}, "Holding"), el("th", {}, "Weight"))
+        ),
+        el(
+          "tbody",
+          {},
+          ...holdings.map((h, idx) => {
+            const sym = String(h.symbol || "").trim();
+            const navigable = /^[A-Z][A-Z0-9.-]{0,9}$/.test(sym);
+            const pctW = typeof h.weight_pct === "number" && h.weight_pct > 0
+              ? Math.max(4, Math.min(100, (h.weight_pct / maxWeight) * 100))
+              : 0;
+            const symCell = navigable
+              ? el("a", { href: `#/report/${encodeURIComponent(sym)}`, class: "wl-sym", style: "text-decoration:none" }, sym)
+              : el("strong", { class: "wl-sym" }, sym || "—");
+            const weightCell = typeof h.weight_pct === "number"
+              ? el(
+                  "div",
+                  { class: "dos-minibar-cell" },
+                  el("div", { class: "dos-minibar-track" }, el("div", { class: "dos-minibar-fill", style: `width:${pctW.toFixed(0)}%` })),
+                  el("span", { class: "num" }, `${h.weight_pct.toFixed(2)}%`)
+                )
+              : el("span", { class: "muted" }, "—");
+            return el(
+              "tr",
+              navigable ? { class: "clickable", onclick: () => navigate(`#/report/${encodeURIComponent(sym)}`) } : {},
+              el("td", { class: "num muted" }, String(idx + 1)),
+              el("td", {}, symCell),
+              el("td", {}, h.name || "—"),
+              el("td", {}, weightCell)
+            );
+          })
+        )
+      )
+    )
+  );
+}
+
+function renderHoldingsTab(host, d) {
+  const allHoldings = (d.etf_all_holdings && d.etf_all_holdings.length)
+    ? d.etf_all_holdings
+    : (d.etf_holdings || []);
+  const srcLabel = d.etf_holdings_source === "sec_nport" ? "SEC Form N-PORT" : (d.etf_holdings_source || "Market Data");
+  const subParts = [`${allHoldings.length} positions`, d.etf_holdings_as_of ? `As of ${d.etf_holdings_as_of}` : "", srcLabel].filter(Boolean);
+
+  if (!allHoldings.length) {
+    host.append(
+      el(
+        "div",
+        { class: "panel dos-card" },
+        sectionHead("🧺", "blue", `${d.symbol} Full Holdings Schedule`, "Complete underlying constituents"),
+        el("p", { class: "muted" }, "Full holdings data is not available for this ETF yet.")
+      )
+    );
+    return;
+  }
+
+  let searchTerm = "";
+  let catFilter = "ALL";
+  const categories = ["ALL", ...new Set(allHoldings.map((h) => h.asset_category).filter(Boolean))];
+  const maxWeight = Math.max(...allHoldings.map((h) => Number(h.weight_pct || 0)), 1);
+
+  const searchInput = el("input", {
+    type: "search",
+    class: "filter-input",
+    placeholder: "Filter by ticker, company, or CUSIP…",
+    style: "max-width:300px",
+  });
+  const pillsBar = el("div", { class: "quick-pills" });
+  const tbody = el("tbody", {});
+  const countBadge = el("span", { class: "chip num" }, "");
+
+  const renderRows = () => {
+    const q = searchTerm.trim().toLowerCase();
+    const filtered = allHoldings.filter((h) => {
+      if (catFilter !== "ALL" && h.asset_category !== catFilter) return false;
+      if (!q) return true;
+      return (
+        String(h.symbol || "").toLowerCase().includes(q) ||
+        String(h.name || "").toLowerCase().includes(q) ||
+        String(h.cusip || "").toLowerCase().includes(q)
+      );
+    });
+    const sumW = filtered.reduce((acc, h) => acc + (typeof h.weight_pct === "number" ? h.weight_pct : 0), 0);
+    countBadge.textContent = `${filtered.length} of ${allHoldings.length} · ${sumW.toFixed(1)}% weight`;
+
+    tbody.innerHTML = "";
+    for (let i = 0; i < filtered.length; i += 1) {
+      const h = filtered[i];
+      const sym = String(h.symbol || "").trim();
+      const navigable = /^[A-Z][A-Z0-9.-]{0,9}$/.test(sym);
+      const pctW = typeof h.weight_pct === "number" && h.weight_pct > 0
+        ? Math.max(3, Math.min(100, (h.weight_pct / maxWeight) * 100))
+        : 0;
+      const symCell = navigable
+        ? el("a", { href: `#/report/${encodeURIComponent(sym)}`, class: "wl-sym", style: "text-decoration:none" }, sym)
+        : el("strong", { class: "wl-sym" }, sym || "—");
+      const weightCell = typeof h.weight_pct === "number"
+        ? el(
+            "div",
+            { class: "dos-minibar-cell" },
+            el("div", { class: "dos-minibar-track" }, el("div", { class: "dos-minibar-fill", style: `width:${pctW.toFixed(0)}%` })),
+            el("span", { class: "num" }, `${h.weight_pct.toFixed(2)}%`)
+          )
+        : el("span", { class: "muted" }, "—");
+      tbody.append(
+        el(
+          "tr",
+          navigable ? { class: "clickable", onclick: () => navigate(`#/report/${encodeURIComponent(sym)}`) } : {},
+          el("td", { class: "num muted" }, String(i + 1)),
+          el("td", {}, symCell),
+          el("td", {}, h.name || "—"),
+          el("td", { class: "muted" }, h.asset_category || "—"),
+          el("td", {}, weightCell),
+          el("td", { class: "num" }, typeof h.value_usd === "number" ? fmtMoney(h.value_usd) : "—")
+        )
+      );
+    }
+  };
+
+  const renderPills = () => {
+    pillsBar.innerHTML = "";
+    for (const c of categories) {
+      pillsBar.append(
+        el(
+          "button",
+          {
+            type: "button",
+            class: `pill-btn ${catFilter === c ? "is-active" : ""}`,
+            onclick: () => {
+              catFilter = c;
+              renderPills();
+              renderRows();
+            },
+          },
+          c === "ALL" ? "All assets" : c
+        )
+      );
+    }
+  };
+
+  searchInput.addEventListener("input", () => {
+    searchTerm = searchInput.value || "";
+    renderRows();
+  });
+
+  const exportBtn = el(
+    "button",
+    {
+      type: "button",
+      class: "btn btn-secondary btn-sm",
+      onclick: () => {
+        exportTableCsv(
+          `${d.symbol}_holdings.csv`,
+          ["Rank", "Symbol", "Holding", "Category", "CUSIP", "Weight (%)", "Market Value (USD)"],
+          allHoldings.map((h, i) => [
+            i + 1,
+            h.symbol || "",
+            h.name || "",
+            h.asset_category || "",
+            h.cusip || "",
+            h.weight_pct ?? "",
+            h.value_usd ?? "",
+          ])
+        );
+      },
+    },
+    "Export CSV"
+  );
+
+  renderPills();
+  renderRows();
+
+  host.append(
+    el(
+      "div",
+      { class: "panel dos-card" },
+      sectionHead(
+        "🧺",
+        "blue",
+        `${d.symbol} Full Holdings Schedule`,
+        subParts.join(" · "),
+        el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" }, countBadge, exportBtn)
+      ),
+      el(
+        "div",
+        { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px" },
+        searchInput,
+        categories.length > 2 ? pillsBar : null
+      ),
+      el(
+        "div",
+        { style: "overflow-x:auto" },
+        el(
+          "table",
+          { class: "peers" },
+          el(
+            "thead",
+            {},
+            el(
+              "tr",
+              {},
+              el("th", {}, "#"),
+              el("th", {}, "Symbol"),
+              el("th", {}, "Holding"),
+              el("th", {}, "Category"),
+              el("th", {}, "Weight"),
+              el("th", {}, "Market Value")
+            )
+          ),
+          tbody
+        )
+      )
+    )
   );
 }
 

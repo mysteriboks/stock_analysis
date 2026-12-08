@@ -1016,6 +1016,33 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             if fetched.get(key):
                 structured[key] = fetched[key]
 
+        if self._is_etf:
+            try:
+                from ..tools.etf_holdings import (
+                    fetch_sec_etf_holdings,
+                    merge_sec_into_etf_profile,
+                )
+
+                etf_prof = dict(structured.get("etf_profile") or {})
+                fund_name = (
+                    (structured.get("snapshot") or {})
+                    .get("market_data", {})
+                    .get("company_name")
+                )
+                sec_etf = fetch_sec_etf_holdings(
+                    sym,
+                    fund_name=fund_name,
+                    fund_family=etf_prof.get("fund_family"),
+                )
+                if sec_etf.get("holdings"):
+                    structured["etf_profile"] = merge_sec_into_etf_profile(
+                        etf_prof, sec_etf
+                    )
+            except Exception as exc:
+                _logger.debug(
+                    "SEC ETF holdings enrichment skipped for %s: %s", sym, exc
+                )
+
         headlines = [
             n.get("title", "") for n in (yf_result.get("recent_news") or [])[:10]
         ]

@@ -12,6 +12,9 @@ import { $, $$, fetchJSON, fmtNum, navigate } from "./util.js";
 import { getLLMSelection } from "./settings.js";
 
 let polling = null;
+let liveTicker = null;
+let lastJobSnapshot = null;
+let lastSyncMs = 0;
 // Jobs submitted in this session, in submission order: id → {symbol, state}.
 const watched = new Map();
 // The job whose report we auto-open on completion (the user's latest intent).
@@ -33,6 +36,62 @@ export function initAnalyzeForm() {
     });
   });
   $("#cancel-btn").addEventListener("click", onCancel);
+  $("#depth")?.addEventListener("change", refreshEstimate);
+  $("#resume_stages")?.addEventListener("change", refreshEstimate);
+  refreshEstimate();
+  reattachActiveJobs();
+}
+
+async function refreshEstimate() {
+  const box = $("#analyze-estimate");
+  if (!box) return;
+  const depth = $("#depth")?.value || "standard";
+  const resume = Boolean($("#resume_stages")?.checked);
+  try {
+    const est = await fetchJSON(
+      `/api/analyze/estimate?depth=${encodeURIComponent(depth)}&resume=${resume ? "true" : "false"}`
+    );
+    const s = est.stage_estimates || {};
+    box.innerHTML = "";
+    const lead = document.createElement("span");
+    lead.append("Estimated overall time: ");
+    const bold = document.createElement("b");
+    bold.textContent = `~${fmtDuration(est.estimated_total_seconds)}`;
+    lead.appendChild(bold);
+    box.appendChild(lead);
+
+    const stages = document.createElement("span");
+    stages.className = "est-stages";
+    stages.textContent = `(Data ~${fmtDuration(s.data)} · Specialists ~${fmtDuration(s.specialists)} · Synthesis ~${fmtDuration(s.synthesis)} · Report ~${fmtDuration(s.report)})`;
+    box.appendChild(stages);
+
+    if (est.source === "history") {
+      const src = document.createElement("span");
+      src.className = "est-source";
+      src.textContent = "· based on past runs";
+      box.appendChild(src);
+    }
+  } catch (_) {
+    box.textContent = "";
+  }
+}
+
+async function reattachActiveJobs() {
+  try {
+    const q = await fetchJSON("/api/jobs");
+    const items = q.items || [];
+    if (!items.length) return;
+    for (const it of items) {
+      if (!watched.has(it.id)) {
+        watched.set(it.id, { symbol: it.symbol, state: it.state });
+      }
+    }
+    lastSubmittedId = q.active_id || items[items.length - 1].id;
+    $("#progress-card")?.classList.remove("hidden");
+    $("#progress-error")?.classList.add("hidden");
+    ensurePolling();
+    tick();
+  } catch (_) { /* ignore when offline during init */ }
 }
 
 // Re-run an existing report with fresh data (used by History + Report refresh).
@@ -115,12 +174,18 @@ function fmtDuration(seconds) {
   return `${h}h ${String(rm).padStart(2, "0")}m`;
 }
 
+function activeStageIndex(progress) {
+  if (progress >= 0.92) return 3;
+  if (progress >= 0.8) return 2;
+  if (progress >= 0.1) return 1;
+  return 0;
+}
+
+const STAGE_KEY_BY_INDEX = ["data", "specialists", "synthesis", "report"];
+
 function setStepper(progress, state, stageTimings = {}) {
   // 0 data · 1 specialists · 2 synthesis · 3 report
-  let active = 0;
-  if (progress >= 0.92) active = 3;
-  else if (progress >= 0.8) active = 2;
-  else if (progress >= 0.1) active = 1;
+  const active = activeStageIndex(progress);
   const done = state === "completed";
   $$("#stepper .step").forEach((el, i) => {
     el.classList.toggle("done", done || i < active);
@@ -132,6 +197,37 @@ function setStepper(progress, state, stageTimings = {}) {
       timeEl.textContent = typeof val === "number" ? fmtDuration(val) : "—";
     }
   });
+}
+
+function stopLiveTicker() {
+  if (liveTicker) { clearInterval(liveTicker); liveTicker = null; }
+}
+
+function tickSmoothTimers() {
+  if (!lastJobSnapshot || lastJobSnapshot.state !== "running") return;
+  const dt = Math.max(0, (Date.now() - lastSyncMs) / 1000);
+  const elapsedEl = $("#progress-elapsed");
+  if (elapsedEl) {
+    elapsedEl.textContent = fmtDuration((lastJobSnapshot.elapsed_seconds || 0) + dt);
+  }
+  const idx = activeStageIndex(lastJobSnapshot.progress || 0);
+  const stageKey = STAGE_KEY_BY_INDEX[idx];
+  const baseStage = ((lastJobSnapshot.stage_timings || {})[stageKey]);
+  if (typeof baseStage === "number") {
+    const activeTimeEl = $(`#stepper .step[data-stage="${stageKey}"] .step-time`);
+    if (activeTimeEl) activeTimeEl.textContent = fmtDuration(baseStage + dt);
+  }
+  if (typeof lastJobSnapshot.estimated_remaining_seconds === "number") {
+    const etaVal = $("#progress-eta");
+    if (etaVal) {
+      const rem = Math.max(0, lastJobSnapshot.estimated_remaining_seconds - dt);
+      etaVal.textContent = rem < 10 ? "< 10s" : `~${fmtDuration(rem)}`;
+    }
+  }
+}
+
+function ensureLiveTicker() {
+  if (!liveTicker) liveTicker = setInterval(tickSmoothTimers, 1000);
 }
 
 const TERMINAL = ["completed", "failed", "aborted", "interrupted"];
@@ -207,11 +303,16 @@ async function tick() {
     }
     // Drop finished jobs once nothing live remains, so the strip clears.
     const anyLive = [...watched.values()].some((j) => !TERMINAL.includes(j.state));
-    if (!anyLive) { stopPolling(); }
+    if (!anyLive) { stopPolling(); stopLiveTicker(); }
   }
 }
 
 function renderCard(job) {
+  lastJobSnapshot = job;
+  lastSyncMs = Date.now();
+  if (job.state === "running") ensureLiveTicker();
+  else stopLiveTicker();
+
   const pct = Math.round((job.progress || 0) * 100);
   $("#progress-symbol").textContent = job.symbol || "";
   $("#progress-name").textContent = job.company_name || "";
@@ -222,12 +323,7 @@ function renderCard(job) {
   const etaVal = $("#progress-eta");
   const etaLbl = $("#progress-eta-label");
   if (etaChip && etaVal && etaLbl) {
-    if (job.state === "queued" && typeof job.estimated_total_seconds === "number") {
-      etaVal.textContent = `~${fmtDuration(job.estimated_total_seconds)}`;
-      etaLbl.textContent = "expected";
-      etaChip.title = `Expected total duration: ~${fmtDuration(job.estimated_total_seconds)}`;
-      etaChip.classList.remove("hidden");
-    } else if (job.state === "running" && typeof job.estimated_remaining_seconds === "number") {
+    if (job.state === "running" && typeof job.estimated_remaining_seconds === "number") {
       etaVal.textContent = job.estimated_remaining_seconds < 10
         ? "< 10s"
         : `~${fmtDuration(job.estimated_remaining_seconds)}`;
@@ -238,6 +334,16 @@ function renderCard(job) {
       etaChip.classList.remove("hidden");
     } else {
       etaChip.classList.add("hidden");
+    }
+  }
+  const totalChip = $("#progress-total-chip");
+  const totalVal = $("#progress-est-total");
+  if (totalChip && totalVal) {
+    if (typeof job.estimated_total_seconds === "number") {
+      totalVal.textContent = `~${fmtDuration(job.estimated_total_seconds)}`;
+      totalChip.classList.remove("hidden");
+    } else {
+      totalChip.classList.add("hidden");
     }
   }
   $("#progress-stage").textContent = job.state === "queued" && job.queue_position > 0

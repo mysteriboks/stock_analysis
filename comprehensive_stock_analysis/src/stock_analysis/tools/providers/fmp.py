@@ -436,15 +436,20 @@ class FMPProvider(base.ProviderBase):
             sectors = self._get("etf/sector-weightings", symbol=symbol)
             if not (holdings or sectors):
                 return {}
+            all_rows = [
+                {
+                    "symbol": str(r.get("asset") or "").strip(),
+                    "name": r.get("name") or r.get("asset"),
+                    "weight_pct": r.get("weightPercentage"),
+                    "value_usd": r.get("marketValue"),
+                }
+                for r in (holdings or [])
+            ]
             return {
                 "symbol": symbol,
-                "top_holdings": [
-                    {
-                        "name": r.get("name") or r.get("asset"),
-                        "weight_pct": r.get("weightPercentage"),
-                    }
-                    for r in (holdings or [])[:10]
-                ],
+                "total_count": len(all_rows),
+                "holdings": all_rows,
+                "top_holdings": all_rows[:10],
                 "sector_weightings_pct": {
                     r.get("sector"): r.get("weightPercentage") for r in (sectors or [])
                 },
