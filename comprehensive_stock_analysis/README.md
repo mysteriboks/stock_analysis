@@ -1,106 +1,34 @@
-# Comprehensive Stock Analysis Solution
+# EquityLens — Comprehensive Stock & ETF Analysis
 
-A multi-agent stock and ETF analysis system built on **CrewAI 1.x** with event-driven
-Flow orchestration, Pydantic v2 typed outputs, Redis caching, and **free-only data sources**
-(no paid data API keys required — only an LLM key).
+A local-first equity and ETF research platform built on **CrewAI 1.x**, a **Parquet + DuckDB quantitative analytics sidecar**, and a **FastAPI + vanilla JS** single-user web workspace — working out of the box with free, keyless data sources (only an LLM API key is required).
 
 ---
 
 ## Features
 
-### Multi-Agent Architecture (CrewAI 1.x)
-- **11 specialised agents** — Data Collector, Technical Analyst, Fundamental Analyst, Risk Analyst,
-  Sentiment Analyst, Market Analyst, Industry Analyst, Competitor Analyst, Economic Analyst,
-  Investment Advisor, Report Generator
-- **Native `crewai.LLM`** — no LangChain wrapper; supports OpenAI, Anthropic, and Ollama models
-- **Hard execution timeouts** on every agent (`max_execution_time`, default 300s) and
-  CrewAI-native tool-result caching (`cache=True`) so hung calls and tool loops self-terminate
-- **Hard LLM-call budget** (`MAX_LLM_CALLS_PER_RUN`, default 300) enforced inside the LLM
-  wrapper itself — once exhausted, no request can physically reach the provider, capping
-  the worst-case cost of any runaway loop
-- **Parallel execution** — independent analysis stages run concurrently in the Flow pipeline;
-  data sources are fetched in parallel via `ThreadPoolExecutor`
+### Multi-Agent AI Analysis Pipeline (CrewAI 1.x)
+- **11 specialised agents** — Data Collector, Technical Analyst, Fundamental Analyst, Risk Analyst, Sentiment Analyst, Market Analyst, Industry Analyst, Competitor Analyst, Economic Analyst, Investment Advisor, and Report Generator.
+- **Native `crewai.LLM`** — no LangChain wrapper; supports OpenAI, Anthropic, **OpenRouter** (including per-stage/category model selection across `extraction`, `synthesis`, etc.), Ollama, and any LiteLLM provider.
+- **Per-run safety stops & observability** — `llm_budget.py` (`MAX_LLM_CALLS_PER_RUN`, default 300), `token_meter.py` spend tracking (`LLM_TOKEN_ALERT`), execution timeouts (`max_execution_time`), tool-result caching, and tool telemetry.
+- **Pre-publish quality gates:**
+  - **Recommendation guardrail (`synthesize_recommendation`):** validates rating vs. target implied return (`Hold` within ±25%, `Buy >= -10%`, `Sell <= +10%`, `0.4x–3.0x` tape band) with up to 2 automatic retries before saving.
+  - **Self-review & surgical repair (`tools/self_review.py`):** deterministic audit against verified `ReportModel` figures (market cap, trailing P/E, EV/EBITDA, horizon tile, appendix consistency, prompt leaks). Clean drafts cost **0 extra LLM calls**; flagged drafts trigger at most 1 surgical repair pass before rendering HTML/PDF.
+- **Resume failed/incomplete runs:** `POST /api/analyze` with `resume: true` (and CLI `--resume`) reuses `{SYM}_data.json`, cached structured data, and finished specialist markdown files instead of re-paying for completed stages.
 
-### Deterministic data pipeline
-Real numbers reach the analysts verbatim — structured data is fetched in code (not via LLM
-paraphrase) and passed into every analysis prompt as separate inputs:
-- Pre-computed technical indicators (SMA 20/50/90, RSI-14, MACD, Bollinger Bands, ATR, volume)
-- Analyst consensus: price targets with implied upside, buy/hold/sell trend, upgrades/downgrades
-  by firm, EPS/revenue estimates and 30-day revisions
-- 3-year financial statements: revenue/margins YoY, cash flow, capex, FCF, buybacks, debt
-- Ownership: insider transactions with buy/sell summary, top institutional holders
-- Sentiment: Stocktwits bullish/bearish ratios, Reddit activity, options put/call positioning,
-  news headlines
+### Deterministic Data & ETF Holdings
+- **Structured data pipeline (`flow_crew.py` + `yf_summaries.py`):** fetches price snapshot, technicals, consensus targets & 30-day estimate revisions, 3-year financials, insider/institutional ownership, options put/call, and sentiment in parallel (`ThreadPoolExecutor`) with a single frozen price/as-of snapshot so every stage and exhibit cites the same numbers.
+- **Free, keyless sources (with fallbacks):** Yahoo Finance, **SEC EDGAR** (10-K/10-Q MD&A/Risk Factors, XBRL `companyfacts`, Form 4, 13F-HR, and **Form N-PORT** ETF holdings), FRED (+ yfinance macro proxies), Stocktwits, Reddit (JSON → RSS fallback), CNN Fear & Greed, Google/Bing/Yahoo News RSS, and DuckDuckGo.
+- **Full ETF Holdings (`tools/etf_holdings.py`):** fetches full ETF portfolios from keyless SEC Form N-PORT filings (matching by `company_tickers_mf.json` or fund name/family, backfilling yfinance foreign tickers like `005930.KQ`), with optional **FMP** (`FMP_API_KEY`) and **Polygon.io** (`POLYGON_API_KEY`) enrichment.
 
-### Analysis Capabilities
-| Domain | What is produced |
-|---|---|
-| Technical | SMA/EMA, RSI, MACD, Bollinger Bands, ATR, Stochastic, ADX, OBV, MFI (pure pandas — see `tools/_indicators.py`) plus backtest-validated signals |
-| Fundamental | P/E, P/B, P/S, PEG, EV/EBITDA, ROE/ROA, 3-year statement trends, DCF with disclosed assumptions |
-| Risk | Beta (live vs S&P 500), Sharpe, Sortino, VaR 95%, max drawdown, CVaR — all annualised |
-| Sentiment | Stocktwits bullish/bearish ratio, Reddit activity, analyst rating trend and revisions, options put/call, news tone |
-| Backtesting | SMA crossover and RSI-reversion simulation (`BacktestTool`, wired to the Technical Analyst) |
-| Portfolio | Correlation vs SPY, min-variance weights, portfolio Sharpe/VaR (`PortfolioAnalysisTool`, wired to the Investment Advisor) |
-| ETFs | Expense/AUM/returns profile, sector weightings, asset classes, top holdings, peer comparison |
-| Reports | Professional HTML report with inline SVG price/revenue/sector charts, company logo, recommendation card, and all specialist sections |
+### Publication-Grade HTML & Typst PDF Reports
+- **Deterministic renderers (`tools/report_tools.py`, `tools/pdf_report.py`, `tools/report_model.py`):** HTML reports and **Typst-typeset PDFs** both read the same `ReportModel` so cover metrics, charts, tables, and prose match.
+- **PDF layout & exhibits:** cover KPI tiles (including `12–18 months` range horizons), inline SVG relative-return / FCF / valuation football-field / peer scatter charts, 3-year forecast & comps tables, **Top 10 ETF holdings** + a **separate Full Holdings Schedule page**, and Rating/Risk/Confidence + Valuation methodology appendices.
 
-### Data Sources (free, keyless — every source has a fallback)
-- **Yahoo Finance** — prices, fundamentals, statements, analyst consensus, estimates,
-  insider/institutional ownership, short interest, options chains, ETF fund data
-- **SEC EDGAR** — 10-K/10-Q MD&A and Risk Factors extraction
-- **FRED** — Federal Reserve economic indicators (`demo` key works); falls back to
-  market-traded macro proxies via yfinance (VIX, 10Y yield, S&P 500, WTI, dollar index)
-- **Stocktwits** — retail sentiment with explicit bullish/bearish labels
-- **Reddit** — post volume in r/stocks, r/wallstreetbets, r/investing; JSON API with
-  automatic RSS-feed fallback when the API is blocked
-- **CNN Fear & Greed index** — market-wide sentiment context
-- **News** — Google News RSS, falling back to Bing News RSS, then Yahoo per-symbol feed
-- **DuckDuckGo** — web search for industry/competitor context and qualitative gap-filling
-
-When a source is unavailable, agents are instructed to cover that angle qualitatively
-(web search or general knowledge, explicitly qualified) — reports never contain raw
-error messages or HTTP status codes.
-
-**Optional premium providers** (`tools/providers/`) — the app is 100% functional without
-these; set an API key in `.env` and the provider router prefers it automatically, falling
-back to the free sources above for anything it doesn't cover:
-- **Financial Modeling Prep** (`FMP_API_KEY`) — 10-year statements, analyst estimate
-  revisions, earnings-call transcript excerpts, insider-trade detail, ETF holdings. Only
-  used on **deep**-depth runs (a transcript excerpt alone roughly doubles prompt size).
-- **Polygon.io** (`POLYGON_API_KEY`) — quotes and daily bars with unlimited API calls,
-  preferred over yfinance whenever set (matters once anything polls prices on a schedule).
-
-### Output rigor
-Every specialist report must cite each number with its period and source, disclose
-methodology (VaR confidence/horizon, beta window, DCF assumptions), and end with a
-**Data Sources & Gaps** section. Agents are instructed to note missing data instead of
-refusing or inventing numbers.
-
-### Caching (minimizes API calls, reuses data across runs)
-Three tiers (`tools/cache.py`), tried by locality: **Redis** (shared, authoritative when
-reachable) → **in-process memory** → **filesystem** (`data/.tool_cache/`, survives between
-CLI invocations). `@cached_tool()` decorates individual tools with per-source TTLs
-(news/social 30 min, options 1 h, analyst/ownership 12 h, statements/SEC 24 h) and never
-caches errors.
-
-The whole structured data fetch is also cached as one bundle keyed by symbol for
-`DATA_CACHE_TTL` (default **24 h**), so **re-analyzing the same ticker within a day skips all
-network collection** — even without Redis, thanks to the disk tier. Use `--no-cache` to force
-a fresh pull (which still refreshes the store for later runs), or set `DATA_CACHE_TTL=0` to
-disable. A one-time sweep keeps the disk cache bounded.
-
-### Reliability & observability
-- **Fail-fast credential preflight** — a misconfigured run (wrong provider / missing key)
-  stops in ~1 s with a clear message, before any data is fetched.
-- **Shared HTTP session** with connection pooling and retry/backoff (429 + 5xx) across all
-  free-data calls, so a momentary blip becomes a success instead of a Data Gap.
-- **Per-run token + LLM-call accounting** printed at the end of each run; set
-  `LLM_TOKEN_ALERT` to log a WARNING when a run's token total exceeds a threshold.
-- **Tool telemetry** — per-tool call counts, error counts, cache-hit rate, and latency
-  tracked via CrewAI event listeners and displayed at run completion for performance tuning.
-- **Historical recommendation context** — the investment advisor receives the last 5 prior
-  calls for each symbol (dates, recommendations, confidence, targets) and is asked to
-  explain whether the current thesis is consistent with past calls or represents a reversal.
+### Quant Sidecar, Screener, Backtester & Disclosures (`quant/`)
+- **107-factor Quantitative Store (`quant/`):** local Parquet + DuckDB sidecar over `security_master`, XBRL `facts_as_of()` D+1 visibility, 9 preset scoring models, and Piotroski F-Score / Altman Z-Score / Beneish M-Score forensics.
+- **Custom Formulas & NL Search:** vectorized AST formula sandbox (`custom:<id>`) and natural-language equity screening (`NL_SEARCH_MODEL`).
+- **Point-in-Time Backtester (`quant/backtest/`):** monthly PIT strategy simulation with T-bill sleeve, transaction costs, walk-forward validation, and block-bootstrap Monte Carlo.
+- **Disclosures & Filing Diff:** Form 4 open-market insider tracker, 13F Super Investor holdings, provider-gated Congress trades, 60-day convergence signals, and 10-K/10-Q Item 1A/7 red-flag diffing.
 
 ---
 
@@ -108,171 +36,91 @@ disable. A one-time sweep keeps the disk cache bounded.
 
 ```bash
 cd comprehensive_stock_analysis
-pip install -r requirements.txt        # or: pip install -e ".[dev]"
+pip install -e ".[dev]"
 ```
 
-Set at minimum one LLM key in `.env`:
-```
-OPENAI_API_KEY=sk-...        # or ANTHROPIC_API_KEY
-FRED_API_KEY=demo            # optional; "demo" gives rate-limited access
-FMP_API_KEY=...              # optional — deepens deep-depth runs (10y statements, transcripts, insider detail)
-POLYGON_API_KEY=...          # optional — preferred quote/bars source when set (unlimited calls)
+Configure at least one LLM credential in `.env`:
+```env
+OPENROUTER_API_KEY=sk-or-...    # or OPENAI_API_KEY / ANTHROPIC_API_KEY
+LLM_PROVIDER=openrouter         # optional provider override
+LLM_MODEL=openrouter/free       # optional model override
+SEC_EDGAR_EMAIL=you@domain.com  # required by SEC EDGAR fair-access User-Agent
+FRED_API_KEY=demo               # optional FRED economic data
+FMP_API_KEY=                    # optional (10y statements, transcripts, ETF holdings)
+POLYGON_API_KEY=                # optional (quotes, daily bars, grouped daily)
 ```
 
-Run:
+### CLI
+
 ```bash
-# Single stock — standard depth (stages run in parallel)
+# Launch the local Web UI → http://127.0.0.1:8000
+python -m stock_analysis.web
+python -m stock_analysis.web --port 9000
+
+# Single stock or ETF analysis
 python -m stock_analysis.main AAPL
-
-# Depth control: quick (fundamental) / standard (+ownership/risk/sentiment) / deep (all)
-python -m stock_analysis.main AAPL --depth quick
 python -m stock_analysis.main AAPL --depth deep
-
-# Force a fresh data pull (ignore the ≤24h cached bundle; still refreshes it)
 python -m stock_analysis.main AAPL --no-cache
-
-# Multiple stocks
-python -m stock_analysis.main AAPL MSFT GOOGL
-
-# ETFs are auto-detected (or force with --asset-type etf)
-python -m stock_analysis.main VOO
-
-# Override LLM at runtime
+python -m stock_analysis.main DRAM                  # auto-detects ETF
 python -m stock_analysis.main AAPL --llm-provider anthropic --model claude-sonnet-4-6
+
+# Quant Analytical Store CLI
+python -m stock_analysis.quant build-universe
+python -m stock_analysis.quant backfill-facts
+python -m stock_analysis.quant backfill-prices
+python -m stock_analysis.quant build-snapshot
+python -m stock_analysis.quant status
 ```
 
-Reports land in `reports/<SYMBOL>/` (markdown per specialist + `html/` for the final report),
-regardless of the directory you run from.
+Reports are written to `reports/<SYMBOL>/` (markdown per specialist, `{SYM}_chart_data.json`, `html/{SYM}_report.html`, and `pdf/{SYM}_report.pdf`).
 
 ---
 
-## Web UI (local)
+## Web UI (`http://127.0.0.1:8000`)
 
-A professional local web interface — run analyses, watch **live progress**, and browse past
-reports. FastAPI backend + a no-build frontend (vanilla JS + Chart.js). Modern analytics-dashboard
-design: left-sidebar app shell, **light/dark theme toggle** (persisted; respects
-`prefers-color-scheme`), bundled **Inter** font with tabular figures, and themed charts.
+Single-user FastAPI + no-build vanilla JS/Chart.js workspace with persistent left sidebar, light/dark theme toggle, bundled Inter font, and SQLite persistence (`data/app.db`):
 
-```bash
-python -m stock_analysis.web              # → http://127.0.0.1:8000
-python -m stock_analysis.web --port 9000  # custom port
-```
-
-- **New Analysis** — enter a ticker, pick depth/asset/cache, run; a **stage stepper** + progress bar
-  show the current stage with live token + LLM-call chips, and a **Cancel** button aborts the run.
-  On completion it opens the report.
-- **Report** — tabbed: an interactive **Overview** dashboard from `chart_data.json` (price, revenue,
-  analyst ratings, valuation scenarios, sentiment, peers — or ETF fund facts + sector weightings for
-  funds) plus the **Full Report** (the self-contained HTML, embedded). A **Refresh** button re-runs
-  the analysis with fresh data.
-- **History** — a gallery of every past analysis with recommendation/status badges, price
-  sparklines, key stats, and a per-card **Refresh**. Aborted/failed runs are shown with their status;
-  cards are ordered by true analysis time (newest first).
-- **Portfolio** — track positions (FIFO cost basis, avg cost, qty, realized P&L), import from CSV,
-  compare performance vs. a benchmark (e.g. SPY), and view live-updated totals.
-- **Watchlist** — save symbols for quick re-analysis; badge shows the latest recommendation.
-- **Automation** — set cron schedules to re-analyze symbols on a recurring basis, or data-only
-  refreshes (zero LLM calls); create alert rules (price thresholds, recommendation changes,
-  stop-loss/target hits) that dispatch via email, webhook, or app log.
-- **Alerts Log** — history of every rule trigger with the recommendation state change and timestamp.
-
-Design notes: single-user, localhost-only, **one analysis at a time** (runs are serialized because
-`token_meter`/`llm_budget` are process-global). A second concurrent submit returns HTTP 409. The
-blocking analysis runs in a worker thread, so the status endpoint (polled every 1s) stays
-responsive. **Cancel** is cooperative (`llm_budget.request_abort()` stops at the next LLM call).
-**Refresh** is just `POST /api/analyze` with `use_cache:false`. Host/port via `WEB_HOST`/`WEB_PORT`.
-
-## Python API
-
-```python
-from stock_analysis import StockAnalysisFlow
-
-# Event-driven Flow pipeline with depth control
-flow = StockAnalysisFlow()
-result = flow.analyze_stock("NVDA", analysis_depth="deep")   # result["report"] → HTML path
-
-# Direct tool access (no LLM needed)
-from stock_analysis.tools import (
-    AnalystDataTool, FinancialStatementsTool, OwnershipTool,
-    OptionsSentimentTool, SocialSentimentTool, ETFPortfolioTool,
-    BacktestTool, PortfolioAnalysisTool,
-)
-print(AnalystDataTool()._run("NVDA"))          # price targets, ratings, estimates
-print(SocialSentimentTool()._run("NVDA"))      # Stocktwits/Reddit sentiment
-print(BacktestTool()._run("AAPL", strategy="sma_crossover", period="2y"))
-
-# Render the HTML report from files on disk (deterministic, LLM-free)
-from stock_analysis.tools.report_tools import render_html_report
-render_html_report("NVDA")
-```
+- **New Analysis (`#/new`):** Choose ticker, depth, asset type, cache, and `Resume finished stages`. Displays **pre-run expected runtime & stage breakdown** (`GET /api/analyze/estimate`), a **live 4-stage timer stepper** (`Data collection`, `Specialist analysis`, `Synthesis`, `Report`), smooth elapsed/remaining countdown chips, live tokens & LLM calls, queue chips, cooperative **Cancel**, and automatic re-attach on reload. Runs serialize cleanly through a persistent FIFO single-worker `JobManager`.
+- **10-Tab Equity & ETF Dossier (`#/report/<SYMBOL>`):** Overview (AI banner, price chart + SMA overlays, Top 10 ETF holdings, scoring summary, returns vs. SPY, dividends, news, peers, fundamentals), News, Scoring (9 models), Insiders & Congress, Institutions & 13F, Earnings, Income Statement, Cash Flow, Balance Sheet, Filing Diff & AI Report (embedded HTML + PDF download) — plus a dedicated **Holdings (`N`)** tab for ETFs with search, category filters, and CSV export.
+- **History & Compare (`#/history`, `#/compare`):** Gallery with rating/status badges (`Incomplete output` vs. `Review flagged`), sparklines, key metrics, per-card **Resume** / **Refresh**, and multi-symbol side-by-side comparison.
+- **Screener (`#/screener`):** 107-metric ranking table, NL search bar, Formula Sandbox, live weight sliders, Universe Map, Audit Drawer, and Compare Mode.
+- **Backtester (`#/backtest`) & Disclosures (`#/disclosures`):** Isolated PIT backtest runner with equity/drawdown charts and trade logs; Form 4 / 13F / Congress / 60-day convergence tables.
+- **Portfolio (`#/portfolio`), Watchlist (`#/watchlist`), Automation (`#/automation`), Settings (`#/settings`):** FIFO cost-basis ledger, CSV import, benchmark alpha/beta/Sharpe, factor X-Ray + TLH lot scanner; cron schedules & multi-family alert rules; per-stage LLM provider/model configuration.
 
 ---
 
-## Configuration
+## Configuration (`config/settings.py`)
 
-### `config/agents.yaml`
-All 11 agents (roles, goals, backstories, per-agent `llm_config`, `max_execution_time`).
-Memory is crew-level only. Reasoning mode is deliberately off — it caused tool loops and
-hangs with small models; re-enable per agent via `llm_config.reasoning: true` if desired.
-
-### `config/flow_tasks.yaml`
-Every pipeline-stage prompt (per-specialist descriptions, the shared rigor footer, the
-final research-narrative spec). No prompt text is hardcoded in Python; `{symbol}` and the
-structured data side-channels are interpolated at kickoff.
-
-### `config/llm_config.yaml`
-Central LLM defaults and per-agent overrides. Priority: constructor args > agents.yaml
-`llm_config` > llm_config.yaml per-agent > env vars > llm_config.yaml global defaults.
-
-### Settings (`config/settings.py`)
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_PROVIDER` / `LLM_MODEL` | from llm_config.yaml | Global LLM override |
-| `FRED_API_KEY` | `demo` | FRED economic data |
-| `FMP_API_KEY` | unset | Optional — Financial Modeling Prep. Deepens **deep**-depth runs with 10y statements, estimate revisions, an earnings-call transcript excerpt, and insider-trade detail (`tools/providers/`). Fully optional; everything works without it. |
-| `POLYGON_API_KEY` | unset | Optional — Polygon.io. Preferred for quotes/bars when set (unlimited calls, unlike yfinance); falls back to yfinance otherwise. |
-| `SEC_EDGAR_ENABLED` | `true` | Toggle SEC filing collection |
-| `RSS_FEEDS_ENABLED` | `true` | Toggle news collection |
-| `WEB_SCRAPING_ENABLED` | `true` | Toggle DuckDuckGo search |
-| `REPORT_OUTPUT_DIR` | `<project>/reports` | Output location (relative values anchor to project root) |
-| `MAX_WORKERS` | `4` | Parallelism for data fetch and analysis stages |
-| `MAX_LLM_CALLS_PER_RUN` | `300` | Hard LLM-call budget per run (scales by symbol count in batch) |
-| `LLM_TOKEN_ALERT` | `0` | Log a WARNING when a run's total tokens exceed this (0 = off) |
-| `DATA_CACHE_TTL` | `86400` | Cross-run data-bundle reuse window in seconds (0 = always re-fetch) |
-| `CACHE_TTL` | `3600` | Default per-tool cache TTL |
-| `REDIS_URL` | `redis://localhost:6379/0` | Cache backend (optional; disk tier used when absent) |
+| `LLM_PROVIDER` / `LLM_MODEL` | from `llm_config.yaml` | Global LLM provider & model override (OpenAI, Anthropic, OpenRouter, etc.) |
+| `FRED_API_KEY` | `demo` | Federal Reserve economic indicators |
+| `SEC_EDGAR_EMAIL` | `contact@example.com` | User-Agent contact required by SEC EDGAR ToS |
+| `FMP_API_KEY` / `POLYGON_API_KEY` | unset | Optional premium providers (app works fully without them) |
+| `REPORT_OUTPUT_DIR` / `DATA_OUTPUT_DIR` / `QUANT_DATA_DIR` | `<project>/reports`, `data`, `data/quant` | Anchored to project root |
+| `MAX_WORKERS` | `4` | Concurrency for structured fetch and specialist stages |
+| `MAX_LLM_CALLS_PER_RUN` | `300` | Hard per-run LLM call cap (`llm_budget.py`) |
+| `LLM_TOKEN_ALERT` | `0` | Log WARNING if tokens/run exceed N (0 = off) |
+| `DATA_CACHE_TTL` | `86400` | Cross-run data-bundle cache TTL in seconds (`0` disables) |
+| `REDIS_URL` | `redis://localhost:6379/0` | Optional Redis tier (memory + disk `.tool_cache/` active when absent) |
+| `WEB_HOST` / `WEB_PORT` | `127.0.0.1` / `8000` | Local web UI bind address |
+| `QUANT_ENABLED` | `true` | Enable nightly quant snapshot & dossier enrichment |
 
 ---
 
-## Docker
+## Testing & Linting
+
+Run from `comprehensive_stock_analysis/` using the project `.venv` (which pins `crewai==1.14.5`):
 
 ```bash
-docker compose up                  # app + Redis + PostgreSQL
-docker compose exec app python -m stock_analysis.main AAPL
+pytest tests/ -q
+pytest tests/test_self_review.py tests/test_etf_holdings.py tests/test_pdf_report.py
+pytest tests/test_web_jobs.py tests/test_quant_dossier.py tests/test_web_dossier.py
+
+black --check src/ tests/
+isort --check src/ tests/
+flake8 src/
 ```
-
-The image runs as a non-root user and ships a `HEALTHCHECK` that verifies the package
-imports. With Redis present, the cache becomes shared across containers/runs.
-
----
-
-## Testing
-
-```bash
-pytest tests/ -q                   # full suite — network-free, all sources mocked
-pytest tests/test_yf_summaries.py  # data summarizers
-pytest tests/test_social_sentiment.py
-pytest tests/test_report_tools.py  # HTML rendering, charts, logo
-pytest tests/test_cache.py         # 3-tier cache + cross-run reuse + --no-cache
-pytest tests/test_observability.py # token meter, credential preflight, HTTP session
-```
-
-CI (`.github/workflows/ci.yml`) runs the suite on every push/PR. Formatting checks
-(`black`, `isort`) are **blocking** — fix drift with `black src/ tests/` and
-`isort src/ tests/`. `flake8` and `mypy` remain advisory while their backlogs are worked
-through (see `docs/PHASES.md`). **Run against the project's
-virtualenv** — `python3` on a dev machine may resolve to a different interpreter with a
-different CrewAI version (the project targets `crewai==1.14.5`).
 
 ---
 
@@ -282,34 +130,26 @@ different CrewAI version (the project targets `crewai==1.14.5`).
 comprehensive_stock_analysis/
 ├── src/stock_analysis/
 │   ├── agents/          # 11 specialist agents (extend BaseAgent)
-│   ├── config/          # agents.yaml, flow_tasks.yaml, llm_config.yaml, settings.py, loader.py
-│   ├── crew/            # flow_crew.py (event-driven parallel Flow pipeline), event_listener.py
-│   ├── models/          # Pydantic v2 data models
-│   ├── llm_budget.py    # hard per-run LLM-call cap (safety stop)
-│   ├── token_meter.py   # per-run token accounting + quota alert
-│   ├── tool_telemetry.py# per-tool call/error/cache/latency tracking
-│   ├── web/             # FastAPI UI: app, jobs (single-worker queue), progress, routes, static/, templates/
-│   │                    #   db.py (SQLite: watchlist, jobs, rec_history, alerts, schedules, rules, transactions)
-│   │                    #   scheduler.py (APScheduler: recurring re-analysis + price polling)
-│   │                    #   rules.py (alert trigger evaluation: price + post-run)
-│   │                    #   alerts.py (email/webhook/log dispatch)
-│   └── tools/           # data collection, summarizers, sentiment, analysis,
-│                        #   calculation, cache (3-tier), _http (shared session),
-│                        #   backtest, portfolio, portfolio_ledger (FIFO ledger),
-│                        #   providers (FMP/Polygon/yfinance router), SVG charts, report
-├── tests/               # network-free test suite (19+ new tests for telemetry + history)
-├── docs/
-├── docker-compose.yml
-├── Dockerfile           # non-root, healthcheck
+│   ├── config/          # agents.yaml, flow_tasks.yaml, llm_config.yaml, quant configs, settings.py
+│   ├── crew/            # flow_crew.py (Flow + guardrails + self-review gate), event_listener.py
+│   ├── models/          # Pydantic v2 data & InvestmentRecommendation models
+│   ├── quant/           # Parquet + DuckDB store, scoring (9 presets), disclosures, PIT backtester,
+│   │                    #   dossier.py, formula.py, nl_search.py, filing_diff.py
+│   ├── web/             # FastAPI app, jobs.py (FIFO queue + duration estimator), progress.py (StageTracker),
+│   │                    #   run_review.py, scheduler.py, rules.py, db.py (SQLite), routes/, static/, templates/
+│   └── tools/           # data collectors, yf_summaries, etf_holdings (SEC N-PORT), providers router,
+│                        #   analysis/calculation/portfolio/backtest tools, cache, _http,
+│                        #   report_model.py, report_tools.py (HTML), pdf_report.py (Typst PDF), self_review.py
+├── tests/               # Network-free unit & FastAPI integration suite
+├── docs/                # Architecture & phase design specs
+├── docker-compose.yml   # app + Redis + PostgreSQL
+├── Dockerfile
 ├── pyproject.toml
 └── requirements.txt
-.github/workflows/ci.yml  # tests + lint on push/PR (repo root)
 ```
 
 ---
 
 ## Disclaimer
 
-This tool is for educational and research purposes only. It does not constitute financial advice.
-Always consult a qualified financial advisor before making investment decisions. Past performance
-does not guarantee future results.
+This tool is for educational and research purposes only. It does not constitute financial advice. Always consult a qualified financial advisor before making investment decisions. Past performance does not guarantee future results.
