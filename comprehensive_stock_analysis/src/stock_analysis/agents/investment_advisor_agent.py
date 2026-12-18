@@ -4,7 +4,6 @@ from typing import Any, List, Optional
 
 from ..tools.analysis_tools import ComparisonTool, ValuationTool
 from ..tools.calculation_tools import FinancialCalculatorTool, ValuationCalculatorTool
-from ..tools.company_intel import AnalystDataTool
 from ..tools.portfolio_tools import PortfolioAnalysisTool
 from .base_agent import BaseAgent
 
@@ -23,6 +22,5 @@ class InvestmentAdvisorAgent(BaseAgent):
             ComparisonTool(),
             ValuationCalculatorTool(),
             FinancialCalculatorTool(),
-            AnalystDataTool(),
             PortfolioAnalysisTool(),
         ]

@@ -2,13 +2,7 @@
 
 from typing import Any, List, Optional
 
-from ..tools.company_intel import AnalystDataTool, OptionsSentimentTool
-from ..tools.free_data_collection import (
-    FreeNewsTool,
-    FreeWebSearchTool,
-    YahooFinanceTool,
-)
-from ..tools.social_sentiment import SocialSentimentTool
+from ..tools.free_data_collection import FreeWebSearchTool
 from .base_agent import BaseAgent
 
 
@@ -22,11 +16,6 @@ class SentimentAnalystAgent(BaseAgent):
     def _get_tools(self) -> List[Any]:
         """Get sentiment analyst tools."""
         return [
-            SocialSentimentTool(),
-            AnalystDataTool(),
-            FreeNewsTool(),
-            OptionsSentimentTool(),
-            YahooFinanceTool(),
             # Fallback: fills qualitative gaps when a platform source is unavailable
             FreeWebSearchTool(),
         ]

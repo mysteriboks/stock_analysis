@@ -12,6 +12,7 @@ down, reads fall through memory→disk and writes populate both.
 """
 
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -195,65 +196,143 @@ def _get_redis():
     return _redis_client
 
 
-def cached_tool(ttl: Optional[int] = None) -> Callable:
-    """Decorator for BaseTool._run methods that caches results in Redis.
+# Per-key singleflight locks so concurrent specialist threads invoking the same
+# cached tool coalesce onto one network request instead of stampeding.
+_inflight_locks: Dict[str, threading.Lock] = {}
+_inflight_master = threading.Lock()
+_INFLIGHT_PRUNE_THRESHOLD = 512
 
-    Silently degrades to no-cache when Redis is unreachable.
+
+def _normalize_tool_args(
+    func: Optional[Callable], args: Tuple[Any, ...], kwargs: Dict[str, Any]
+) -> Dict[str, Any]:
+    bound: Dict[str, Any]
+    if func is not None:
+        try:
+            sig = inspect.signature(func)
+            b = sig.bind_partial(None, *args, **kwargs)
+            b.apply_defaults()
+            items = list(b.arguments.items())[1:]
+            bound = {k: v for k, v in items}
+        except Exception:
+            bound = {"args": list(args), **kwargs}
+    else:
+        bound = dict(kwargs)
+    norm: Dict[str, Any] = {}
+    for k, v in bound.items():
+        if k in {"symbol", "ticker"} and isinstance(v, str):
+            norm[k] = v.strip().upper()
+        else:
+            norm[k] = v
+    return norm
+
+
+def _tool_cache_key(tool_name: str, norm_args: Dict[str, Any]) -> str:
+    key_raw = json.dumps(
+        {"tool": tool_name, "params": norm_args},
+        sort_keys=True,
+        default=str,
+    )
+    return "sa:" + hashlib.sha256(key_raw.encode()).hexdigest()
+
+
+def _get_inflight_lock(cache_key: str) -> threading.Lock:
+    with _inflight_master:
+        lock = _inflight_locks.get(cache_key)
+        if lock is None:
+            if len(_inflight_locks) >= _INFLIGHT_PRUNE_THRESHOLD:
+                for k, lk in list(_inflight_locks.items()):
+                    if not lk.locked():
+                        del _inflight_locks[k]
+            lock = threading.Lock()
+            _inflight_locks[cache_key] = lock
+        return lock
+
+
+def _cache_read_raw(cache_key: str) -> Optional[str]:
+    client = _get_redis()
+    if client is not None:
+        try:
+            hit = client.get(cache_key)
+            if hit:
+                _logger.debug("Cache hit (redis): %s", cache_key)
+                return hit
+        except Exception:
+            pass
+        return None
+    hit = _memory_get(cache_key)
+    if hit is not None:
+        _logger.debug("Cache hit (memory): %s", cache_key)
+        return hit
+    hit = _disk_get(cache_key)
+    if hit is not None:
+        _logger.debug("Cache hit (disk): %s", cache_key)
+        return hit
+    return None
+
+
+def _cache_write_raw(cache_key: str, payload: str, ttl: int) -> None:
+    client = _get_redis()
+    if client is not None:
+        try:
+            client.setex(cache_key, ttl, payload)
+        except Exception:
+            pass
+    else:
+        _memory_set(cache_key, payload, ttl)
+        _disk_set(cache_key, payload, ttl)
+
+
+def cached_tool(ttl: Optional[int] = None) -> Callable:
+    """Decorator for BaseTool._run methods with canonical keys and singleflight.
+
+    Caches in Redis when reachable, falling back to in-process memory + disk.
     """
 
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(self, *args, **kwargs):
-            key_raw = json.dumps(
-                {"tool": self.name, "args": args, "kwargs": kwargs},
-                sort_keys=True,
-                default=str,
-            )
-            cache_key = "sa:" + hashlib.sha256(key_raw.encode()).hexdigest()
-            client = _get_redis()
+            norm_args = _normalize_tool_args(func, args, kwargs)
+            cache_key = _tool_cache_key(self.name, norm_args)
 
-            if client is not None:
-                try:
-                    hit = client.get(cache_key)
-                    if hit:
-                        _logger.debug("Cache hit (redis): %s", cache_key)
-                        return json.loads(hit)
-                except Exception:
-                    pass
-            else:
-                hit = _memory_get(cache_key)
+            hit = _cache_read_raw(cache_key)
+            if hit is not None:
+                return json.loads(hit)
+
+            lock = _get_inflight_lock(cache_key)
+            with lock:
+                hit = _cache_read_raw(cache_key)
                 if hit is not None:
-                    _logger.debug("Cache hit (memory): %s", cache_key)
-                    return json.loads(hit)
-                hit = _disk_get(cache_key)
-                if hit is not None:
-                    _logger.debug("Cache hit (disk): %s", cache_key)
                     return json.loads(hit)
 
-            result = func(self, *args, **kwargs)
+                result = func(self, *args, **kwargs)
 
-            # Never cache failures — a transient API error must not be served
-            # back as a "result" for the rest of the TTL window.
-            is_error = isinstance(result, dict) and "error" in result
-            if not is_error:
-                from ..config.settings import settings
+                # Never cache failures — a transient API error must not be served
+                # back as a "result" for the rest of the TTL window.
+                is_error = isinstance(result, dict) and "error" in result
+                if not is_error:
+                    from ..config.settings import settings
 
-                effective_ttl = ttl if ttl is not None else settings.cache_ttl
-                payload = json.dumps(result, default=str)
-                if client is not None:
-                    try:
-                        client.setex(cache_key, effective_ttl, payload)
-                    except Exception:
-                        pass
-                else:
-                    _memory_set(cache_key, payload, effective_ttl)
-                    _disk_set(cache_key, payload, effective_ttl)
-
-            return result
+                    effective_ttl = ttl if ttl is not None else settings.cache_ttl
+                    payload = json.dumps(result, default=str)
+                    _cache_write_raw(cache_key, payload, effective_ttl)
+                return result
 
         return wrapper
 
     return decorator
+
+
+def seed_tool_cache(
+    tool_name: str, params: Dict[str, Any], value: Any, ttl: int
+) -> None:
+    """Pre-warm a @cached_tool entry from structured collection results."""
+    if not value or (isinstance(value, dict) and "error" in value):
+        return
+    norm_args = _normalize_tool_args(None, (), params)
+    cache_key = _tool_cache_key(tool_name, norm_args)
+    payload = json.dumps(value, default=str)
+    _cache_write_raw(cache_key, payload, ttl)
 
 
 def get_cached(namespace: str, key: str) -> Optional[Any]:

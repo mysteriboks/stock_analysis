@@ -358,6 +358,20 @@ function connectJobStream(jobId) {
           }
           appendActivityLog(d.text, d.stage);
         }
+        if (typeof d.llm_calls === "number" || d.token_usage) {
+          if (lastJobSnapshot) {
+            if (typeof d.llm_calls === "number") lastJobSnapshot.llm_calls = d.llm_calls;
+            if (d.token_usage) lastJobSnapshot.token_usage = d.token_usage;
+          }
+          if (typeof d.llm_calls === "number") {
+            const cEl = $("#progress-calls");
+            if (cEl) cEl.textContent = d.llm_calls;
+          }
+          if (d.token_usage) {
+            const tEl = $("#progress-tokens");
+            if (tEl) tEl.textContent = fmtNum(d.token_usage.total_tokens || 0, 0);
+          }
+        }
       } catch (_) {}
     });
     es.addEventListener("job_done", (ev) => {

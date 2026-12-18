@@ -47,6 +47,20 @@ def _stage_key_for_fraction(fraction: float) -> str:
     return "data"
 
 
+def _live_usage_fields() -> Dict[str, Any]:
+    """Read process-global live LLM call count and token totals for SSE events."""
+    try:
+        from .. import token_meter
+        from ..llm_budget import used as _used
+
+        return {
+            "llm_calls": _used(),
+            "token_usage": token_meter.snapshot(),
+        }
+    except Exception:  # pragma: no cover - defensive
+        return {}
+
+
 class StageTracker:
     """Holds the current (stage label, 0–1 fraction), activity line, and stage timings.
 
@@ -109,6 +123,7 @@ class StageTracker:
                     "progress": fraction,
                     "elapsed_seconds": elapsed,
                     "stage_timings": stages,
+                    **_live_usage_fields(),
                 },
             )
 
@@ -136,7 +151,12 @@ class StageTracker:
                 stage = self.stage
             self._publish(
                 "activity",
-                {"job_id": self.job_id, "stage": stage, "text": text},
+                {
+                    "job_id": self.job_id,
+                    "stage": stage,
+                    "text": text,
+                    **_live_usage_fields(),
+                },
             )
 
     def snapshot(self) -> Tuple[str, float]:

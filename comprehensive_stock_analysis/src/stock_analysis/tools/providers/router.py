@@ -23,6 +23,16 @@ from .yfinance_provider import YFinanceProvider
 
 _logger = logging.getLogger(__name__)
 
+_ROUTER_CACHE_TTLS: Dict[str, int] = {
+    "get_company_news": 1800,
+    "get_insider_trades": 21600,
+    "get_earnings_surprises": 21600,
+    "get_calendar": 21600,
+    "get_filing_sections": 43200,
+    "get_statements": 43200,
+    "get_transcript": 43200,
+}
+
 
 def _fmp() -> Optional[base.ProviderBase]:
     if not settings.fmp_api_key:
@@ -152,6 +162,19 @@ class ProviderRouter:
     def _try(
         self, chain: List[base.ProviderBase], method: str, *args: Any
     ) -> Dict[str, Any]:
+        ttl = _ROUTER_CACHE_TTLS.get(method)
+        cache_key = ""
+        if ttl:
+            from ..cache import get_cached, set_cached
+
+            norm_args = [
+                a.strip().upper() if (i == 0 and isinstance(a, str)) else a
+                for i, a in enumerate(args)
+            ]
+            cache_key = "|".join(str(a) for a in norm_args)
+            cached = get_cached(f"router:{method}", cache_key)
+            if isinstance(cached, dict) and base.is_capable(cached):
+                return cached
         last: Dict[str, Any] = {}
         for provider in chain:
             fn = getattr(provider, method, None)
@@ -159,6 +182,8 @@ class ProviderRouter:
                 continue
             result = fn(*args)
             if base.is_capable(result):
+                if ttl and cache_key:
+                    set_cached(f"router:{method}", cache_key, result, ttl)
                 return result
             last = result or last
         return last

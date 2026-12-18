@@ -854,6 +854,16 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
 
         sym = self.state.symbol
         caching_enabled = settings.data_cache_ttl > 0
+
+        # Deterministic structured fetch runs FIRST so DataCollectorAgent and
+        # all downstream specialists immediately receive VERIFIED ISSUER,
+        # snapshot_data, and pre-warmed @cached_tool caches (zero duplicate
+        # Yahoo Finance pulls across concurrent specialist threads).
+        try:
+            self._fetch_structured()
+        except Exception as _exc:
+            _logger.warning("Structured data fetch failed: %s", _exc)
+
         raw: Optional[str] = None
         if caching_enabled and (self._use_data_cache or self._resume):
             cached_raw = get_cached("data_collector_raw", sym)
@@ -904,16 +914,10 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             if caching_enabled and isinstance(raw, str) and raw.strip():
                 set_cached("data_collector_raw", sym, raw, settings.data_cache_ttl)
 
-        self.state.data = {"raw": raw}
+        state_data = dict(self.state.data or {})
+        state_data["raw"] = raw
+        self.state.data = state_data
         _write_report_file(sym, f"{sym}_data.json", _strip_md_fences(raw))
-
-        # Deterministic structured fetch — bypasses LLM summarisation so real
-        # numbers (indicators, analyst consensus, statements, ownership,
-        # sentiment) always reach the specialist analysts verbatim.
-        try:
-            self._fetch_structured()
-        except Exception as _exc:
-            _logger.warning("Structured data fetch failed: %s", _exc)
 
     def _fetch_structured(self, *, publish: bool = True) -> None:
         """Reuse a recent structured fetch for this symbol, else fetch fresh.
@@ -993,6 +997,62 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
                 sym, f"{sym}_chart_data.json", json.dumps(chart, indent=2)
             )
         self.state.data = state_data
+        # Pre-warm @cached_tool entries so concurrent specialists hit cache
+        # instead of firing duplicate Yahoo Finance / social requests.
+        try:
+            from ..tools.cache import seed_tool_cache
+
+            sym_u = sym.upper()
+            as_of = str(bundle.get("data_fetched_at") or "")
+            for tool_name, block, ttl in (
+                ("Analyst Consensus and Estimates", structured.get("analyst"), 43200),
+                (
+                    "Insider and Institutional Ownership",
+                    structured.get("ownership"),
+                    43200,
+                ),
+                ("Financial Statements Summary", structured.get("financials"), 86400),
+            ):
+                if isinstance(block, dict) and block and "error" not in block:
+                    seed_tool_cache(
+                        tool_name,
+                        {"symbol": sym_u},
+                        {
+                            "symbol": sym_u,
+                            **block,
+                            "source": "yahoo_finance",
+                            "as_of": as_of,
+                        },
+                        ttl,
+                    )
+            sent_block = structured.get("sentiment") or {}
+            if isinstance(sent_block, dict) and sent_block:
+                opt_block = sent_block.get("options")
+                if (
+                    isinstance(opt_block, dict)
+                    and opt_block
+                    and "error" not in opt_block
+                ):
+                    seed_tool_cache(
+                        "Options Market Sentiment",
+                        {"symbol": sym_u},
+                        {
+                            "symbol": sym_u,
+                            **opt_block,
+                            "source": "yahoo_finance",
+                            "as_of": as_of,
+                        },
+                        3600,
+                    )
+                if "error" not in sent_block:
+                    seed_tool_cache(
+                        "Social Media Sentiment",
+                        {"symbol": sym_u},
+                        sent_block,
+                        1800,
+                    )
+        except Exception as _exc:  # pragma: no cover - defensive
+            _logger.debug("tool cache pre-warm skipped for %s: %s", sym, _exc)
 
     def _fetch_structured_uncached(self) -> Dict[str, Any]:
         """Fetch all structured data with one shared Ticker + parallel summarizers.
