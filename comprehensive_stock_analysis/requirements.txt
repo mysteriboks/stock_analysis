@@ -30,6 +30,7 @@ jinja2>=3.1.0
 matplotlib>=3.8.0
 # PDF typesetting (bundled compiler, prebuilt abi3 wheels — no system deps).
 typst>=0.13.0
+openpyxl>=3.1.0
 markdown>=3.5.0
 pymdown-extensions>=10.0
 

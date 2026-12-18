@@ -7,6 +7,7 @@ analysis runs.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections import deque
@@ -64,9 +65,11 @@ class HourlyCallLimiter:
 isolated_limiter = HourlyCallLimiter()
 
 
-def resolve_isolated_model() -> str:
-    """Pick ``NL_SEARCH_MODEL`` when OpenRouter is configured, else fallback."""
-    if settings.openrouter_api_key and settings.nl_search_model:
+def resolve_isolated_model(preferred_model: Optional[str] = None) -> str:
+    """Pick preferred model -> NL_SEARCH_MODEL (OpenRouter) -> global LLM."""
+    if preferred_model and preferred_model.strip():
+        return preferred_model.strip()
+    if os.environ.get("OPENROUTER_API_KEY") and settings.nl_search_model:
         return settings.nl_search_model
     provider = (settings.llm_provider or "openai").strip().lower()
     model = (settings.llm_model or "gpt-4o-mini").strip()
@@ -82,25 +85,38 @@ def isolated_json_completion(
     user_prompt: str,
     *,
     limiter: Optional[HourlyCallLimiter] = None,
+    model: Optional[str] = None,
     max_tokens: int = 800,
 ) -> str:
-    """Execute one temperature-0 JSON completion via LiteLLM under the isolated cap."""
+    """Execute one temperature-0 JSON completion under the isolated cap."""
     active_limiter = limiter or isolated_limiter
     active_limiter.acquire()
 
-    import litellm
+    model_name = resolve_isolated_model(preferred_model=model)
+    try:
+        import litellm
 
-    model_name = resolve_isolated_model()
-    kwargs = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0.0,
-        "max_tokens": int(max_tokens),
-        "response_format": {"type": "json_object"},
-    }
-    resp = litellm.completion(**kwargs)
-    content = resp.choices[0].message.content
-    return str(content or "").strip()
+        resp = litellm.completion(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.0,
+            max_tokens=int(max_tokens),
+            response_format={"type": "json_object"},
+        )
+        return str(resp.choices[0].message.content or "").strip()
+    except ModuleNotFoundError:
+        from crewai import LLM
+
+        llm = LLM(model=model_name, temperature=0.0, max_tokens=int(max_tokens))
+        return str(
+            llm.call(
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ]
+            )
+            or ""
+        ).strip()

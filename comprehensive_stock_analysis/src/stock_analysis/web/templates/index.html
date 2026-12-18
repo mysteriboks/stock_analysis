@@ -245,6 +245,14 @@
               <button id="report-change-stock" class="btn btn-ghost btn-sm" type="button">Change Stock</button>
               <button id="report-open-screener" class="btn btn-secondary btn-sm" type="button">Open in Screener</button>
               <button id="report-watch-btn" class="btn btn-secondary btn-sm" type="button">+ Watch</button>
+              <button id="report-ask-btn" class="btn btn-secondary btn-sm" type="button"
+                      title="Ask follow-up questions grounded strictly in this dossier">
+                Ask Dossier
+              </button>
+              <button id="report-excel" class="btn btn-secondary btn-sm" type="button"
+                      title="Download live-formula DCF & 3-year valuation model (.xlsx)">
+                Export Excel
+              </button>
               <button id="report-pdf" class="btn btn-secondary btn-sm" type="button"
                       title="Open the full report, appendices included, and save it as a PDF">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
@@ -264,6 +272,21 @@
               <iframe id="report-frame" class="report-frame" title="Full report" sandbox="allow-same-origin"></iframe>
             </div>
           </div>
+          <aside id="dossier-qa-drawer" class="qa-drawer hidden" aria-label="Ask the Dossier">
+            <div class="qa-drawer-head">
+              <div>
+                <h3 id="qa-drawer-title">Ask the Dossier</h3>
+                <p class="muted" style="font-size:11.5px;margin-top:2px">Grounded strictly in local dossier &amp; filing evidence</p>
+              </div>
+              <button id="qa-drawer-close" type="button" class="btn btn-ghost btn-sm" aria-label="Close">✕</button>
+            </div>
+            <div id="qa-starter-chips" class="qa-chips"></div>
+            <div id="qa-messages" class="qa-messages"></div>
+            <form id="qa-form" class="qa-form" autocomplete="off">
+              <input id="qa-input" type="text" placeholder="Ask about valuation, risks, insiders, 10-K diff…" maxlength="800" required />
+              <button id="qa-submit" type="submit" class="btn btn-primary btn-sm">Ask</button>
+            </form>
+          </aside>
         </section>
 
         <!-- Macro & Factor Regime -->

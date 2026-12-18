@@ -34,6 +34,7 @@ Installed from PyPI at install time (not vendored). Licenses as declared in each
 | scipy | BSD-3-Clause |
 | jinja2 | BSD-3-Clause |
 | matplotlib | Matplotlib License (PSF-based) |
+| openpyxl | MIT |
 | typst | Apache-2.0 |
 | markdown | BSD-3-Clause |
 | pymdown-extensions | MIT |

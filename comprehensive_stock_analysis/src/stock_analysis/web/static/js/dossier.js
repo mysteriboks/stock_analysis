@@ -184,6 +184,18 @@ export async function renderDossier(symbol) {
     pdf.dataset.symbol = sym;
     pdf.classList.toggle("hidden", !d.has_ai_report);
   }
+  const xlBtn = $("#report-excel");
+  if (xlBtn) {
+    xlBtn.dataset.symbol = sym;
+    xlBtn.classList.toggle("hidden", !(d.has_ai_report || (d.metrics && d.metrics.current_price != null)));
+    xlBtn.onclick = () => {
+      window.open(`/api/reports/${encodeURIComponent(sym)}/excel`, "_blank", "noopener");
+    };
+  }
+  const askBtn = $("#report-ask-btn");
+  if (askBtn) {
+    askBtn.onclick = () => openDossierQaDrawer(sym);
+  }
 
   wireHeaderActions(d);
   rebuildTabBar();
@@ -2322,4 +2334,101 @@ async function renderOptionsTab(host, d) {
       ),
     )
   );
+}
+
+/* ── Ask the Dossier Q&A Drawer (Phase H.1) ──────────────────────────────── */
+
+let qaHistory = [];
+
+async function openDossierQaDrawer(sym) {
+  const drawer = $("#dossier-qa-drawer");
+  if (!drawer) return;
+  drawer.classList.remove("hidden");
+  $("#qa-drawer-title").textContent = `Ask the ${sym} Dossier`;
+  $("#qa-drawer-close").onclick = () => drawer.classList.add("hidden");
+
+  const chips = $("#qa-starter-chips");
+  const msgs = $("#qa-messages");
+  const form = $("#qa-form");
+  const input = $("#qa-input");
+
+  chips.innerHTML = "";
+  const starters = [
+    "Summarize the bull vs. bear case",
+    "What are the biggest risks in the filings?",
+    "Are insiders or institutions buying?",
+    "How does valuation compare to peers?",
+  ];
+  for (const q of starters) {
+    chips.append(
+      el("button", {
+        type: "button",
+        class: "chip",
+        onclick: () => {
+          input.value = q;
+          form.dispatchEvent(new Event("submit"));
+        },
+      }, q)
+    );
+  }
+
+  qaHistory = [];
+  msgs.innerHTML = "";
+  try {
+    const hist = await fetchJSON(`/api/stock/${encodeURIComponent(sym)}/qa-history?limit=6`);
+    const items = (hist.items || []).slice().reverse();
+    for (const h of items) {
+      appendQaTurn(msgs, h.question, h.answer, h.citations || []);
+    }
+  } catch (_) { /* history optional */ }
+
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const q = (input.value || "").trim();
+    if (!q) return;
+    const submitBtn = $("#qa-submit");
+    input.disabled = true;
+    submitBtn.disabled = true;
+    try {
+      const res = await fetchJSON(`/api/stock/${encodeURIComponent(sym)}/ask`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: q, history: qaHistory.slice(-4) }),
+      });
+      input.value = "";
+      qaHistory.push({ role: "user", content: q }, { role: "assistant", content: res.answer_markdown });
+      appendQaTurn(msgs, q, res.answer_markdown, res.citations || [], res.insufficient_data);
+    } catch (err) {
+      toast(err.message, { type: "error" });
+    } finally {
+      input.disabled = false;
+      submitBtn.disabled = false;
+      input.focus();
+    }
+  };
+}
+
+function appendQaTurn(container, question, answer, citations = [], insufficient = false) {
+  container.append(el("div", { class: "qa-msg is-q" }, question));
+  const citeWrap = citations.length
+    ? el("div", { class: "qa-cites" }, ...citations.map((c) =>
+      el("button", {
+        type: "button",
+        class: "chip",
+        title: c.excerpt || c.label,
+        onclick: () => {
+          if (c.tab) {
+            activeTab = c.tab;
+            syncTabBar();
+            renderActiveTab();
+          }
+        },
+      }, `[${c.evidence_id}] ${c.label || c.tab || "Source"}`)
+    ))
+    : null;
+  const note = insufficient
+    ? el("div", { class: "muted", style: "font-size:11.5px;margin-top:6px" }, "Note: Local dossier lacked full coverage for part of this question.")
+    : null;
+  container.append(el("div", { class: "qa-msg" }, el("div", { style: "white-space:pre-wrap" }, answer), citeWrap, note));
+  container.scrollTop = container.scrollHeight;
 }

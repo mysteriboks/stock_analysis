@@ -220,6 +220,12 @@ class Settings(BaseSettings):
     )
     macro_cache_ttl: int = Field(14400, validation_alias="MACRO_CACHE_TTL")
 
+    # ── Ask the Dossier Q&A (Phase H) ─────────────────────────────────────────
+    dossier_qa_model: str = Field("", validation_alias="DOSSIER_QA_MODEL")
+    dossier_qa_max_calls_per_hour: int = Field(
+        60, validation_alias="DOSSIER_QA_MAX_CALLS_PER_HOUR"
+    )
+
     # ── Validators ────────────────────────────────────────────────────────────
 
     @field_validator(

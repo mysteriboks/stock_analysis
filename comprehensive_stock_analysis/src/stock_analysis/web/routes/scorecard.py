@@ -16,6 +16,7 @@ class ScorecardSummary(BaseModel):
     graded: int
     correct: int
     accuracy_pct: Optional[float] = None
+    avg_excess_90d_pct: Optional[float] = None
 
 
 class ScorecardItem(BaseModel):
@@ -25,12 +26,14 @@ class ScorecardItem(BaseModel):
     confidence: Optional[float] = None
     price_at_rec: Optional[float] = None
     returns: Dict[str, Any] = {}
+    excess_returns: Dict[str, Any] = {}
     grade: Optional[str] = None
 
 
 class ScorecardResponse(BaseModel):
     summary: ScorecardSummary
     items: List[ScorecardItem]
+    attribution: Dict[str, Any] = {}
 
 
 @router.get("/scorecard", response_model=ScorecardResponse)

@@ -489,6 +489,16 @@ class ReportModel:
             rf"\$\s*{raw:,.0f}\b",
         ):
             text = re.sub(pattern, "no published target", text)
+        if "[SRC:" in text:
+            try:
+                from . import citation_linker
+
+                manifest = citation_linker.load_citations_manifest(self.symbol)
+                text, _, _ = citation_linker.link_report_citations(
+                    text, manifest, html_links=False
+                )
+            except Exception:
+                pass
         return text
 
     @property

@@ -4,7 +4,7 @@ import json
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from ...config.settings import settings
 from ...quant.snapshot import get_symbol_snapshot
@@ -49,6 +49,28 @@ def report_pdf(symbol: str) -> FileResponse:
         path,
         media_type="application/pdf",
         filename=f"{_paths.safe_symbol(symbol)}_research_note.pdf",
+    )
+
+
+@router.get("/{symbol}/excel")
+def report_excel(symbol: str) -> Response:
+    """Export live-formula DCF, 3Y scenarios, peers, and ETF holdings (.xlsx)."""
+    sym = _paths.safe_symbol(symbol)
+    if not sym:
+        raise HTTPException(status_code=404, detail="invalid symbol")
+    cpath = _paths.chart_path(sym)
+    hpath = _paths.html_path(sym)
+    if (cpath is None or not cpath.exists()) and (hpath is None or not hpath.exists()):
+        raise HTTPException(status_code=404, detail="report or chart data not found")
+    from ...tools.excel_model import build_excel_workbook_bytes
+
+    raw = build_excel_workbook_bytes(sym)
+    return Response(
+        content=raw,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ),
+        headers={"Content-Disposition": f'attachment; filename="{sym}_model.xlsx"'},
     )
 
 

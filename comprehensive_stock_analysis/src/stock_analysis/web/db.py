@@ -301,6 +301,17 @@ CREATE TABLE IF NOT EXISTS xray_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_xray_model_created
     ON xray_snapshots(model_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS dossier_qa_log (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol         TEXT NOT NULL,
+    question       TEXT NOT NULL,
+    answer         TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    citations_json TEXT NOT NULL DEFAULT '[]',
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dossier_qa_symbol
+    ON dossier_qa_log(symbol, created_at DESC);
 """
 
 
@@ -1729,6 +1740,56 @@ def list_xray_snapshots(
             d["category_scores"] = json.loads(d.get("category_scores_json") or "{}")
         except Exception:
             d["category_scores"] = {}
+        out.append(d)
+    return out
+
+
+# ── Ask the Dossier Q&A history (Phase H) ────────────────────────────────────
+
+
+def append_dossier_qa(
+    *,
+    symbol: str,
+    question: str,
+    answer: str,
+    model: str,
+    citations: List[Dict[str, Any]],
+) -> int:
+    _ensure()
+    with _connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO dossier_qa_log
+                (symbol, question, answer, model, citations_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                symbol.upper(),
+                question,
+                answer,
+                model,
+                json.dumps(citations),
+                _now_iso(),
+            ),
+        )
+        conn.commit()
+        return int(cur.lastrowid or 0)
+
+
+def list_dossier_qa(symbol: str, limit: int = 20) -> List[Dict[str, Any]]:
+    _ensure()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM dossier_qa_log WHERE symbol = ? " "ORDER BY id DESC LIMIT ?",
+            (symbol.upper(), int(limit)),
+        ).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["citations"] = json.loads(d.get("citations_json") or "[]")
+        except Exception:
+            d["citations"] = []
         out.append(d)
     return out
 

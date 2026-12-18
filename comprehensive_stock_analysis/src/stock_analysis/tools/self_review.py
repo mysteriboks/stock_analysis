@@ -212,6 +212,22 @@ def audit_report_draft(symbol: str, narrative: str) -> Dict[str, Any]:
     except Exception as exc:  # pragma: no cover - best-effort reuse
         _logger.debug("run_review self-review checks skipped: %s", exc)
 
+    try:
+        from . import citation_linker
+
+        manifest = citation_linker.load_citations_manifest(symbol)
+        bad_tags = citation_linker.find_unknown_citation_tags(text, manifest)
+        if bad_tags:
+            issues.append(
+                _issue(
+                    "warning",
+                    "unverified_citation_tag",
+                    f"prose contains unverified citation tag(s): {', '.join(bad_tags)}",
+                )
+            )
+    except Exception as exc:  # pragma: no cover - defensive
+        _logger.debug("citation self-review check skipped: %s", exc)
+
     return {
         "ok": not issues,
         "issues": issues,

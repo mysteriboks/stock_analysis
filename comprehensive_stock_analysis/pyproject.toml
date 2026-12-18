@@ -48,6 +48,7 @@ dependencies = [
     # Report generation
     "jinja2>=3.1.0",
     "matplotlib>=3.8.0",
+    "openpyxl>=3.1.0",
     "typst>=0.13.0",
     "markdown>=3.5.0",
     "pymdown-extensions>=10.0",
