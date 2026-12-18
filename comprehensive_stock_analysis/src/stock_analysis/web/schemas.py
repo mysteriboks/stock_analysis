@@ -310,14 +310,26 @@ class AlertSettingsRequest(BaseModel):
     alert_smtp_user: Optional[str] = None
     alert_smtp_password: Optional[str] = None
     alert_webhook_url: Optional[str] = None
+    alert_slack_enabled: Optional[bool] = None
+    alert_slack_webhook: Optional[str] = None
+    alert_discord_enabled: Optional[bool] = None
+    alert_discord_webhook: Optional[str] = None
+    alert_telegram_enabled: Optional[bool] = None
+    alert_telegram_bot_token: Optional[str] = None
+    alert_telegram_chat_id: Optional[str] = None
+    clear_alert_slack_webhook: Optional[bool] = None
+    clear_alert_discord_webhook: Optional[bool] = None
+    clear_alert_telegram_bot_token: Optional[bool] = None
 
-    @field_validator("alert_webhook_url")
+    @field_validator(
+        "alert_webhook_url", "alert_slack_webhook", "alert_discord_webhook"
+    )
     @classmethod
     def _validate_webhook_url(cls, v: Optional[str]) -> Optional[str]:
-        if not v:
+        if not v or "••••" in v:
             return v
         if not v.lower().startswith(("http://", "https://")):
-            raise ValueError("alert_webhook_url must start with http:// or https://")
+            raise ValueError("webhook URL must start with http:// or https://")
         return v
 
 
@@ -328,6 +340,20 @@ class AlertSettingsResponse(BaseModel):
     alert_smtp_user: str
     alert_smtp_password_set: bool
     alert_webhook_url: str
+    alert_slack_enabled: bool = False
+    alert_slack_webhook: str = ""
+    alert_slack_configured: bool = False
+    alert_discord_enabled: bool = False
+    alert_discord_webhook: str = ""
+    alert_discord_configured: bool = False
+    alert_telegram_enabled: bool = False
+    alert_telegram_bot_token: str = ""
+    alert_telegram_configured: bool = False
+    alert_telegram_chat_id: str = ""
+
+
+class AlertTestRequest(BaseModel):
+    channel: Literal["email", "webhook", "slack", "discord", "telegram"]
 
 
 class ScheduleCreateRequest(BaseModel):

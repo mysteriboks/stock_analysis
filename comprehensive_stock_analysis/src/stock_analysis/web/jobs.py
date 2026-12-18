@@ -160,7 +160,7 @@ class JobManager:
         self._jobs: Dict[str, Job] = {}
         self._pending: List[str] = []  # queued job ids, FIFO (for position + resume)
         self._active_id: Optional[str] = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._recovered = False
         self._shutting_down = False
 
@@ -193,6 +193,13 @@ class JobManager:
                 }
             )
         except Exception:  # persistence must never break a run
+            pass
+        try:
+            from .event_bus import EVENT_BUS
+
+            event_type = "job_state" if job.state in _ACTIVE_STATES else "job_done"
+            EVENT_BUS.publish(job.id, event_type, self.live_view(job))
+        except Exception:
             pass
 
     # ── submission ──────────────────────────────────────────────────────────
@@ -291,6 +298,7 @@ class JobManager:
     def cancel(self, job_id: str):
         """Request cancellation. Returns None (unknown), False (not active), or
         True (requested). A still-queued job is cancelled immediately."""
+        cancelled_queued = False
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
@@ -306,11 +314,13 @@ class JobManager:
                 job.state = "aborted"
                 job.stage = "Aborted"
                 job.finished_at = _now()
-                self._persist(job)
-                _logger.info(
-                    "queued job %s (%s) cancelled before start", job_id, job.symbol
-                )
-                return True
+                cancelled_queued = True
+        if cancelled_queued:
+            self._persist(job)
+            _logger.info(
+                "queued job %s (%s) cancelled before start", job_id, job.symbol
+            )
+            return True
         from ..llm_budget import request_abort
 
         request_abort()
@@ -391,7 +401,7 @@ class JobManager:
             job.estimated_total_seconds = _estimate_total_seconds(
                 job.depth, resume=job.resume
             )
-        job.tracker = progress.StageTracker()
+        job.tracker = progress.StageTracker(job_id=job.id)
         progress.set_active(job.tracker)
         job.started_at = _now()
         job.state = "running"

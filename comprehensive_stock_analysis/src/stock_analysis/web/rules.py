@@ -97,10 +97,13 @@ def _dispatch(symbol: str, rule: Dict[str, Any], reason: str) -> None:
     db.record_rule_fired(rule["id"])
     _logger.info("[rule] %s: %s", symbol, reason)
     subject = f"Equity Lens rule alert: {symbol} — {reason}"
-    alerts._send_email(
-        subject, f"Symbol: {symbol}\nRule: {rule['rule_type']}\n{reason}\n"
+    body = f"Symbol: {symbol}\nRule: {rule['rule_type']}\n{reason}\n"
+    alerts.dispatch_notification(
+        subject,
+        body,
+        entry,
+        fields=[("Symbol", symbol), ("Rule", rule["rule_type"]), ("Trigger", reason)],
     )
-    alerts._send_webhook(entry)
 
 
 # ── Price-based rules (quote-poll evaluator) ──────────────────────────────────

@@ -566,6 +566,18 @@ table.audit-table th, table.audit-table td { padding: 7px 6px; font-size: 12px; 
   margin-left: auto;
   margin-right: auto;
 }
+.progress-log { margin-top: 10px; font-size: 12px; color: var(--ink-muted); }
+.progress-log summary { cursor: pointer; font-weight: 500; color: var(--ink); }
+.progress-log-list {
+  margin: 8px 0 0; padding: 8px 10px; list-style: none; max-height: 160px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt, var(--surface));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.5;
+}
+.alert-channel-group {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px;
+}
+.alert-channel-group .btn { align-self: flex-start; }
 @media print { .app-disclaimer { display: block; } }
 
 /* ── Portfolio Factor X-Ray ────────────────────────────────────────────── */

@@ -14,6 +14,9 @@ import { confirmModal } from "./ui.js";
 
 let polling = null;
 let liveTicker = null;
+let sseSource = null;
+let sseJobId = null;
+let sseErrorCount = 0;
 let lastJobSnapshot = null;
 let lastSyncMs = 0;
 // Jobs submitted in this session, in submission order: id → {symbol, state}.
@@ -90,7 +93,7 @@ async function reattachActiveJobs() {
     lastSubmittedId = q.active_id || items[items.length - 1].id;
     $("#progress-card")?.classList.remove("hidden");
     $("#progress-error")?.classList.add("hidden");
-    ensurePolling();
+    connectJobStream(lastSubmittedId);
     tick();
   } catch (_) { /* ignore when offline during init */ }
 }
@@ -126,7 +129,8 @@ export async function startAnalysis(payload) {
     // job_id may be one we are already watching — Map.set keeps that single.
     watched.set(job_id, { symbol: payload.symbol, state: "queued" });
     lastSubmittedId = job_id;
-    ensurePolling();
+    resetActivityLog();
+    connectJobStream(job_id);
     tick(); // reconcile immediately rather than waiting a full second
   } catch (err) {
     // A full analysis costs real money, so the server refuses a manual re-run
@@ -246,6 +250,134 @@ function stopPolling() {
   if (polling) { clearInterval(polling); polling = null; }
 }
 
+function closeJobStream() {
+  if (sseSource) {
+    try { sseSource.close(); } catch (_) {}
+    sseSource = null;
+  }
+  sseJobId = null;
+}
+
+function resetActivityLog() {
+  const wrap = $("#progress-log-wrap");
+  const list = $("#progress-log-list");
+  if (list) list.innerHTML = "";
+  if (wrap) wrap.classList.add("hidden");
+}
+
+function appendActivityLog(text, stage) {
+  if (!text) return;
+  const wrap = $("#progress-log-wrap");
+  const list = $("#progress-log-list");
+  if (!wrap || !list) return;
+  const ts = new Date().toTimeString().slice(0, 8);
+  const li = document.createElement("li");
+  li.textContent = `${ts} · ${stage ? `${stage}: ` : ""}${text}`;
+  list.appendChild(li);
+  while (list.children.length > 30) list.removeChild(list.firstChild);
+  wrap.classList.remove("hidden");
+}
+
+function handleJobSnapshot(job) {
+  if (!job || !job.id) return;
+  const entry = watched.get(job.id);
+  if (entry) {
+    entry.state = job.state;
+    entry.symbol = job.symbol || entry.symbol;
+  }
+  if (!displayId || job.id === displayId || job.state === "running") {
+    displayId = job.id;
+    renderCard(job);
+  }
+  renderQueue();
+  if (TERMINAL.includes(job.state)) {
+    handleTerminalJob(job);
+  }
+}
+
+function handleTerminalJob(job) {
+  $("#cancel-btn").classList.add("hidden");
+  $("#progress-activity").classList.add("hidden");
+  if (job.state === "completed" && job.id === lastSubmittedId) {
+    $("#progress-bar").style.width = "100%";
+    navigate(`#/report/${job.symbol}`);
+  } else if (job.state === "aborted" && job.id === lastSubmittedId) {
+    $("#progress-stage").textContent = "Aborted";
+    showError("Analysis was cancelled before completing.");
+  } else if (job.state === "interrupted" && job.id === lastSubmittedId) {
+    $("#progress-stage").textContent = "Interrupted";
+    showError("Analysis was interrupted by a server restart. Submit again to resume or re-run.");
+  } else if (job.state === "failed" && job.id === lastSubmittedId) {
+    showError(job.error || "Analysis failed.");
+  }
+  const anyLive = [...watched.values()].some((j) => !TERMINAL.includes(j.state));
+  if (!anyLive) {
+    closeJobStream();
+    stopPolling();
+    stopLiveTicker();
+  }
+}
+
+function connectJobStream(jobId) {
+  if (typeof EventSource === "undefined" || !jobId) {
+    ensurePolling();
+    return;
+  }
+  if (sseJobId === jobId && sseSource) return;
+  closeJobStream();
+  sseJobId = jobId;
+  sseErrorCount = 0;
+
+  try {
+    const es = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/stream`);
+    sseSource = es;
+    es.addEventListener("job_state", (ev) => {
+      sseErrorCount = 0;
+      try { handleJobSnapshot(JSON.parse(ev.data)); } catch (_) {}
+    });
+    es.addEventListener("stage_change", (ev) => {
+      sseErrorCount = 0;
+      try {
+        const d = JSON.parse(ev.data);
+        if (lastJobSnapshot && (!d.job_id || d.job_id === lastJobSnapshot.id)) {
+          lastJobSnapshot = { ...lastJobSnapshot, ...d };
+          lastSyncMs = Date.now();
+          renderCard(lastJobSnapshot);
+        }
+      } catch (_) {}
+    });
+    es.addEventListener("activity", (ev) => {
+      sseErrorCount = 0;
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.text) {
+          const act = $("#progress-activity");
+          if (act) {
+            act.querySelector(".txt").textContent = d.text;
+            act.classList.remove("hidden");
+          }
+          appendActivityLog(d.text, d.stage);
+        }
+      } catch (_) {}
+    });
+    es.addEventListener("job_done", (ev) => {
+      sseErrorCount = 0;
+      try { handleJobSnapshot(JSON.parse(ev.data)); } catch (_) {}
+      closeJobStream();
+    });
+    es.onerror = () => {
+      sseErrorCount += 1;
+      if (sseErrorCount >= 3) {
+        closeJobStream();
+        ensurePolling();
+      }
+    };
+  } catch (_) {
+    closeJobStream();
+    ensurePolling();
+  }
+}
+
 /** Which watched job the card should show: prefer the one actually running. */
 function pickDisplayId(activeId) {
   if (activeId && watched.has(activeId)) return activeId;
@@ -291,25 +423,7 @@ async function tick() {
   renderQueue();
 
   if (TERMINAL.includes(job.state)) {
-    $("#cancel-btn").classList.add("hidden");
-    $("#progress-activity").classList.add("hidden");
-    // Only auto-open the report for the run the user asked for most recently —
-    // otherwise an earlier job finishing would yank them off a live run.
-    if (job.state === "completed" && job.id === lastSubmittedId) {
-      $("#progress-bar").style.width = "100%";
-      navigate(`#/report/${job.symbol}`);
-    } else if (job.state === "aborted" && job.id === lastSubmittedId) {
-      $("#progress-stage").textContent = "Aborted";
-      showError("Analysis was cancelled before completing.");
-    } else if (job.state === "interrupted" && job.id === lastSubmittedId) {
-      $("#progress-stage").textContent = "Interrupted";
-      showError("Analysis was interrupted by a server restart. Submit again to resume or re-run.");
-    } else if (job.state === "failed" && job.id === lastSubmittedId) {
-      showError(job.error || "Analysis failed.");
-    }
-    // Drop finished jobs once nothing live remains, so the strip clears.
-    const anyLive = [...watched.values()].some((j) => !TERMINAL.includes(j.state));
-    if (!anyLive) { stopPolling(); stopLiveTicker(); }
+    handleTerminalJob(job);
   }
 }
 

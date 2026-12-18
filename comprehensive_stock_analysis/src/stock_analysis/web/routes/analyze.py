@@ -1,9 +1,11 @@
 """Run-submission and job-status endpoints."""
 
+import json
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from ...config.settings import settings
 from ..jobs import estimate_analysis_duration, manager
@@ -109,6 +111,75 @@ def get_analysis_estimate(
 def list_queue() -> QueueResponse:
     """Active + queued jobs, in run order (for a backlog/queue display)."""
     return QueueResponse(active_id=manager.active_id, items=manager.queue_view())
+
+
+@router.get("/jobs/stream")
+async def stream_all_jobs(request: Request) -> StreamingResponse:
+    """Server-Sent Events stream of global queue & job state updates."""
+    from ..event_bus import EVENT_BUS, GLOBAL_CHANNEL
+
+    try:
+        last_id = int(request.headers.get("last-event-id") or 0)
+    except ValueError:
+        last_id = 0
+
+    async def _gen():
+        async for chunk in EVENT_BUS.subscribe(
+            GLOBAL_CHANNEL, last_event_id=last_id, stop_on_terminal=False
+        ):
+            if await request.is_disconnected():
+                break
+            yield chunk
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/jobs/{job_id}/stream")
+async def stream_job(job_id: str, request: Request) -> StreamingResponse:
+    """Server-Sent Events stream for a single analysis job."""
+    from ..event_bus import EVENT_BUS
+
+    job = manager.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="unknown job id")
+
+    try:
+        last_id = int(request.headers.get("last-event-id") or 0)
+    except ValueError:
+        last_id = 0
+
+    terminal = {"completed", "failed", "aborted", "interrupted"}
+    snapshot: Dict[str, Any] = JobState(**manager.live_view(job)).model_dump()
+
+    async def _gen():
+        if job.state in terminal:
+            payload = json.dumps(snapshot, default=str)
+            yield f"id: 0\nevent: job_done\ndata: {payload}\n\n"
+            return
+        async for chunk in EVENT_BUS.subscribe(
+            job_id, last_event_id=last_id, stop_on_terminal=True
+        ):
+            if await request.is_disconnected():
+                break
+            yield chunk
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/jobs/{job_id}", response_model=JobState)

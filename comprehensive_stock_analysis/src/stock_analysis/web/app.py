@@ -71,6 +71,12 @@ async def _lifespan(_app: FastAPI):
     _logger.info("application shutdown starting")
     scheduler.stop()
     try:
+        from .event_bus import EVENT_BUS
+
+        EVENT_BUS.close_all()
+    except Exception:
+        pass
+    try:
         manager.shutdown()
     except Exception:  # pragma: no cover - shutdown must never raise
         _logger.exception("job manager shutdown failed")

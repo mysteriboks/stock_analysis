@@ -178,6 +178,10 @@
             </div>
             <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
             <div id="progress-activity" class="activity-line hidden"><span class="dot"></span><span class="txt"></span></div>
+            <details id="progress-log-wrap" class="progress-log hidden">
+              <summary>Live activity log</summary>
+              <ul id="progress-log-list" class="progress-log-list"></ul>
+            </details>
             <div class="progress-meta">
               <span class="chip"><b id="progress-pct">0%</b> complete</span>
               <span class="chip"><b id="progress-elapsed" class="num">0s</b> elapsed</span>
@@ -966,8 +970,30 @@ python -m stock_analysis.quant build-pit-store</pre>
                   <label for="alert-webhook">Webhook URL (optional)</label>
                   <input id="alert-webhook" type="url" placeholder="https://…" />
                 </div>
+
+                <div class="alert-channel-group">
+                  <label class="check"><input id="alert-slack-enabled" type="checkbox" /> <strong>Slack</strong></label>
+                  <input id="alert-slack-webhook" type="password" placeholder="https://hooks.slack.com/services/…" autocomplete="new-password" />
+                  <button type="button" class="btn btn-ghost btn-sm" data-test-channel="slack">Test Slack</button>
+                </div>
+                <div class="alert-channel-group">
+                  <label class="check"><input id="alert-discord-enabled" type="checkbox" /> <strong>Discord</strong></label>
+                  <input id="alert-discord-webhook" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="new-password" />
+                  <button type="button" class="btn btn-ghost btn-sm" data-test-channel="discord">Test Discord</button>
+                </div>
+                <div class="alert-channel-group">
+                  <label class="check"><input id="alert-telegram-enabled" type="checkbox" /> <strong>Telegram</strong></label>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap">
+                    <input id="alert-telegram-token" type="password" placeholder="Bot token (123456:ABC…)" autocomplete="new-password" style="flex:1;min-width:170px" />
+                    <input id="alert-telegram-chat-id" type="text" placeholder="Chat ID (e.g. -1001234567)" style="flex:1;min-width:140px" />
+                    <button type="button" class="btn btn-ghost btn-sm" data-test-channel="telegram">Test Telegram</button>
+                  </div>
+                </div>
+
                 <div class="alert-settings-actions">
                   <button type="submit" class="btn btn-primary btn-sm">Save settings</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-test-channel="email">Test Email</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-test-channel="webhook">Test Webhook</button>
                   <span id="alert-settings-status" class="muted"></span>
                 </div>
               </form>

@@ -333,6 +333,8 @@ export async function smartJumpToSymbol(symbol) {
 
 /* ── Sidebar Status Pill ─────────────────────────────────────────────────── */
 
+let _globalJobStream = null;
+
 export async function refreshStatusPill() {
   const pill = $("#sb-status-pill");
   if (!pill) return;
@@ -356,6 +358,29 @@ export async function refreshStatusPill() {
     }
   } catch (_) {
     pill.textContent = "Local single-user";
+  }
+
+  if (typeof EventSource !== "undefined" && !_globalJobStream) {
+    try {
+      const es = new EventSource("/api/jobs/stream");
+      _globalJobStream = es;
+      es.addEventListener("job_state", (ev) => {
+        try {
+          const d = JSON.parse(ev.data);
+          if (d?.symbol && d.state === "running") {
+            pill.textContent = `Running ${d.symbol}…`;
+            pill.classList.add("is-busy");
+          }
+        } catch (_) {}
+      });
+      es.addEventListener("job_done", () => {
+        setTimeout(() => refreshStatusPill(), 250);
+      });
+      es.onerror = () => {
+        es.close();
+        _globalJobStream = null;
+      };
+    } catch (_) {}
   }
 }
 

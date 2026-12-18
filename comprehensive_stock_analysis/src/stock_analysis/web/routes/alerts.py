@@ -1,10 +1,15 @@
 """Alert log and settings endpoints."""
 
-from typing import List
+from typing import Any, Dict, List
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
-from ..schemas import AlertItem, AlertSettingsRequest, AlertSettingsResponse
+from ..schemas import (
+    AlertItem,
+    AlertSettingsRequest,
+    AlertSettingsResponse,
+    AlertTestRequest,
+)
 
 router = APIRouter(prefix="/api", tags=["alerts"])
 
@@ -32,23 +37,16 @@ def list_alerts(limit: int = Query(200, ge=1, le=1000)) -> List[AlertItem]:
 def save_alert_settings(body: AlertSettingsRequest) -> dict:
     from ..alerts import save_alert_settings as _save
 
-    values = {
-        "alert_email": body.alert_email,
-        "alert_smtp_host": body.alert_smtp_host,
-        "alert_smtp_port": (
-            None if body.alert_smtp_port is None else str(body.alert_smtp_port)
-        ),
-        "alert_smtp_user": body.alert_smtp_user,
-        "alert_smtp_password": body.alert_smtp_password,
-        "alert_webhook_url": body.alert_webhook_url,
-    }
+    values = body.model_dump()
+    if body.alert_smtp_port is not None:
+        values["alert_smtp_port"] = str(body.alert_smtp_port)
     _save(values)
     return {"status": "ok"}
 
 
 @router.get("/settings/alerts", response_model=AlertSettingsResponse)
 def get_alert_settings_route() -> AlertSettingsResponse:
-    from ..alerts import get_alert_settings
+    from ..alerts import get_alert_settings, mask_secret
 
     cfg = get_alert_settings()
     return AlertSettingsResponse(
@@ -58,4 +56,31 @@ def get_alert_settings_route() -> AlertSettingsResponse:
         alert_smtp_user=cfg["alert_smtp_user"],
         alert_smtp_password_set=bool(cfg["alert_smtp_password"]),
         alert_webhook_url=cfg["alert_webhook_url"],
+        alert_slack_enabled=bool(cfg["alert_slack_enabled"]),
+        alert_slack_webhook=mask_secret(cfg["alert_slack_webhook"]),
+        alert_slack_configured=bool(cfg["alert_slack_webhook"]),
+        alert_discord_enabled=bool(cfg["alert_discord_enabled"]),
+        alert_discord_webhook=mask_secret(cfg["alert_discord_webhook"]),
+        alert_discord_configured=bool(cfg["alert_discord_webhook"]),
+        alert_telegram_enabled=bool(cfg["alert_telegram_enabled"]),
+        alert_telegram_bot_token=mask_secret(cfg["alert_telegram_bot_token"]),
+        alert_telegram_configured=bool(
+            cfg["alert_telegram_bot_token"] and cfg["alert_telegram_chat_id"]
+        ),
+        alert_telegram_chat_id=cfg["alert_telegram_chat_id"],
     )
+
+
+@router.post("/alerts/test")
+def test_alert_channel_route(body: AlertTestRequest) -> Dict[str, Any]:
+    from ..alerts import send_test_channel
+
+    try:
+        return send_test_channel(body.channel)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Delivery via {body.channel} failed ({type(exc).__name__})",
+        )

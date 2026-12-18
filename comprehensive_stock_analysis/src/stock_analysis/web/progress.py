@@ -16,7 +16,7 @@ coarse state the worker sets plus the live token counter; nothing breaks.
 import logging
 import threading
 import time
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 _logger = logging.getLogger(__name__)
 
@@ -54,9 +54,10 @@ class StageTracker:
     jump backwards.
     """
 
-    def __init__(self, now: Optional[float] = None):
+    def __init__(self, now: Optional[float] = None, job_id: Optional[str] = None):
         t = time.monotonic() if now is None else now
         self._lock = threading.Lock()
+        self.job_id = job_id
         self.stage = "Starting…"
         self.progress = 0.03
         self.activity = ""
@@ -66,12 +67,24 @@ class StageTracker:
         self._stage_start_mono: Optional[float] = None
         self._stage_durations: Dict[str, float] = {}
 
+    def _publish(self, event_type: str, data: Dict[str, Any]) -> None:
+        if not self.job_id:
+            return
+        try:
+            from .event_bus import EVENT_BUS
+
+            EVENT_BUS.publish(self.job_id, event_type, data)
+        except Exception:
+            pass
+
     def set_stage(
         self, label: str, fraction: float, now: Optional[float] = None
     ) -> None:
         t = time.monotonic() if now is None else now
+        changed = False
         with self._lock:
             if fraction >= self.progress:
+                changed = (label != self.stage) or (fraction > self.progress)
                 self.stage = label
                 self.progress = fraction
                 key = _stage_key_for_fraction(fraction)
@@ -86,6 +99,18 @@ class StageTracker:
                         )
                     self._current_stage_key = key
                     self._stage_start_mono = t
+        if changed and self.job_id:
+            elapsed, stages = self.timings_snapshot(now=t)
+            self._publish(
+                "stage_change",
+                {
+                    "job_id": self.job_id,
+                    "stage": label,
+                    "progress": fraction,
+                    "elapsed_seconds": elapsed,
+                    "stage_timings": stages,
+                },
+            )
 
     def finish(self, now: Optional[float] = None) -> None:
         t = time.monotonic() if now is None else now
@@ -108,6 +133,11 @@ class StageTracker:
         if text:
             with self._lock:
                 self.activity = text
+                stage = self.stage
+            self._publish(
+                "activity",
+                {"job_id": self.job_id, "stage": stage, "text": text},
+            )
 
     def snapshot(self) -> Tuple[str, float]:
         with self._lock:
