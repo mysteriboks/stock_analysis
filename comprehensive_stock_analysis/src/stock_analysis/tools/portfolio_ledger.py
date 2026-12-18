@@ -11,22 +11,50 @@ from typing import Any, Dict, List, Optional
 _EPS = 1e-9
 
 
-def compute_positions(transactions: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+VALID_ACCOUNT_TYPES = ("taxable", "ira", "roth_ira", "401k")
+_TAX_ADVANTAGED_TYPES = {"ira", "roth_ira", "401k"}
+
+
+def _tx_account(tx: Dict[str, Any]) -> str:
+    val = str(tx.get("account") or "").strip()
+    return val or "Taxable"
+
+
+def _tx_account_type(tx: Dict[str, Any]) -> str:
+    val = str(tx.get("account_type") or "").strip().lower()
+    return val if val in VALID_ACCOUNT_TYPES else "taxable"
+
+
+def compute_positions(
+    transactions: List[Dict[str, Any]],
+    *,
+    account: Optional[str] = None,
+) -> Dict[str, Dict[str, Any]]:
     """Derive one position per symbol from its full transaction history.
 
-    Each symbol's transactions are walked oldest-first; buys push a lot onto
-    a FIFO queue (fees folded into that lot's per-share cost basis), sells
-    consume the oldest lots first and accumulate realized P&L (fees folded
-    into the sale's per-share proceeds). A sell that exceeds all open lots
-    (short position) stops consuming once lots are exhausted — this ledger
-    is long-only.
+    Each ``(symbol, account)`` stream is walked oldest-first; buys push a lot
+    onto a FIFO queue (fees folded into that lot's per-share cost basis), sells
+    consume the oldest lots first inside that same account and accumulate
+    realized P&L (fees folded into the sale's per-share proceeds). When
+    ``account`` is omitted, open lots across accounts are aggregated cleanly
+    per symbol without cross-account FIFO contamination.
     """
-    by_symbol: Dict[str, List[Dict[str, Any]]] = {}
-    for t in transactions:
-        by_symbol.setdefault(t["symbol"], []).append(t)
+    filtered = (
+        [t for t in transactions if _tx_account(t) == account]
+        if account
+        else transactions
+    )
+    by_symbol_acct: Dict[tuple, List[Dict[str, Any]]] = {}
+    for t in filtered:
+        key = (t["symbol"], _tx_account(t))
+        by_symbol_acct.setdefault(key, []).append(t)
 
-    positions: Dict[str, Dict[str, Any]] = {}
-    for symbol, txs in by_symbol.items():
+    per_symbol_lots: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    realized_by_symbol: Dict[str, float] = defaultdict(float)
+    seen_symbols: Dict[str, None] = {}
+
+    for (symbol, acct), txs in by_symbol_acct.items():
+        seen_symbols[symbol] = None
         ordered = sorted(txs, key=lambda t: (t["date"], t.get("id") or 0))
         lots: deque = deque()
         realized_pnl = 0.0
@@ -35,12 +63,19 @@ def compute_positions(transactions: List[Dict[str, Any]]) -> Dict[str, Dict[str,
             qty = float(t["qty"])
             price = float(t["price"])
             fees = float(t.get("fees") or 0)
+            acct_type = _tx_account_type(t)
             if qty <= 0:
                 continue
             if t["side"] == "buy":
                 per_share_cost = price + (fees / qty)
                 lots.append(
-                    {"qty": qty, "cost_basis": per_share_cost, "date": t["date"]}
+                    {
+                        "qty": qty,
+                        "cost_basis": per_share_cost,
+                        "date": t["date"],
+                        "account": acct,
+                        "account_type": acct_type,
+                    }
                 )
             elif t["side"] == "sell":
                 remaining = qty
@@ -54,8 +89,15 @@ def compute_positions(transactions: List[Dict[str, Any]]) -> Dict[str, Dict[str,
                     if lot["qty"] <= _EPS:
                         lots.popleft()
 
-        open_qty = sum(lot["qty"] for lot in lots)
-        cost_basis_total = sum(lot["qty"] * lot["cost_basis"] for lot in lots)
+        realized_by_symbol[symbol] += realized_pnl
+        for lot in lots:
+            per_symbol_lots[symbol].append(lot)
+
+    positions: Dict[str, Dict[str, Any]] = {}
+    for symbol in seen_symbols:
+        sym_lots = sorted(per_symbol_lots[symbol], key=lambda lot: lot["date"])
+        open_qty = sum(lot["qty"] for lot in sym_lots)
+        cost_basis_total = sum(lot["qty"] * lot["cost_basis"] for lot in sym_lots)
         avg_cost = (cost_basis_total / open_qty) if open_qty > _EPS else 0.0
 
         positions[symbol] = {
@@ -63,21 +105,24 @@ def compute_positions(transactions: List[Dict[str, Any]]) -> Dict[str, Dict[str,
             "qty": round(open_qty, 6),
             "avg_cost": round(avg_cost, 4),
             "cost_basis_total": round(cost_basis_total, 2),
-            "realized_pnl": round(realized_pnl, 2),
+            "realized_pnl": round(realized_by_symbol[symbol], 2),
             "lots": [
                 {
                     "qty": round(lot["qty"], 6),
                     "cost_basis": round(lot["cost_basis"], 4),
                     "date": lot["date"],
+                    "account": lot["account"],
+                    "account_type": lot["account_type"],
                 }
-                for lot in lots
+                for lot in sym_lots
             ],
         }
     return positions
 
 
 def parse_transactions_csv(text: str) -> List[Dict[str, Any]]:
-    """Parse a generic broker-export CSV: date,symbol,side,qty,price[,fees][,note].
+    """Parse a generic broker-export CSV:
+    date,symbol,side,qty,price[,fees][,note][,account][,account_type].
     Returns a list of transaction dicts ready for db.add_transaction, or raises
     ValueError with a line-numbered message on the first malformed row.
     """
@@ -115,6 +160,13 @@ def parse_transactions_csv(text: str) -> List[Dict[str, Any]]:
         date = row.get("date", "")
         if not date:
             raise ValueError(f"line {i}: date is required")
+        account = row.get("account") or "Taxable"
+        account_type = (row.get("account_type") or "taxable").lower()
+        if account_type not in VALID_ACCOUNT_TYPES:
+            raise ValueError(
+                f"line {i}: account_type must be one of "
+                f"{', '.join(VALID_ACCOUNT_TYPES)}, got {account_type!r}"
+            )
         rows.append(
             {
                 "symbol": symbol,
@@ -124,12 +176,19 @@ def parse_transactions_csv(text: str) -> List[Dict[str, Any]]:
                 "fees": fees,
                 "date": date,
                 "note": row.get("note", ""),
+                "account": account,
+                "account_type": account_type,
             }
         )
     return rows
 
 
-def build_value_series(transactions: List[Dict[str, Any]], prices: "Any") -> "Any":
+def build_value_series(
+    transactions: List[Dict[str, Any]],
+    prices: "Any",
+    *,
+    account: Optional[str] = None,
+) -> "Any":
     """Reconstruct historical portfolio value from transactions x daily closes.
 
     ``prices`` is a pandas DataFrame indexed by date with one column per held
@@ -145,11 +204,16 @@ def build_value_series(transactions: List[Dict[str, Any]], prices: "Any") -> "An
     """
     import pandas as pd
 
-    if not transactions or prices is None or len(prices) == 0:
+    filtered = (
+        [t for t in transactions if _tx_account(t) == account]
+        if account
+        else transactions
+    )
+    if not filtered or prices is None or len(prices) == 0:
         return pd.Series(dtype=float)
 
     changes_by_symbol: Dict[str, Dict[str, float]] = defaultdict(dict)
-    for t in transactions:
+    for t in filtered:
         signed = float(t["qty"]) if t["side"] == "buy" else -float(t["qty"])
         d = t["date"]
         changes_by_symbol[t["symbol"]][d] = (
@@ -247,33 +311,41 @@ def find_tlh_candidates(
     min_loss_usd: float = 250.0,
     min_loss_pct: float = 5.0,
     as_of_date: Optional[str] = None,
+    account: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Identify open FIFO tax-loss harvesting lots and ±30-day wash-sale risks.
+    """Identify open taxable FIFO tax-loss harvesting lots & ±30d wash-sale risks.
 
-    Pure function (no I/O). Flags any open lot whose unrealized loss meets both
-    ``min_loss_usd`` and ``min_loss_pct`` thresholds, classifies short-term
-    (<= 365 days) vs long-term (> 365 days), and checks ``transactions`` for
-    any buy of the same symbol within 30 calendar days of ``as_of_date``.
+    Pure function (no I/O). Only lots held in ``taxable`` accounts are eligible
+    for TLH, while ±30-day replacement buys are scanned across **all** accounts
+    so cross-account purchases (including permanent IRS disallowance from IRA /
+    Roth IRA / 401k buys per Rev. Rul. 2008-5) are flagged accurately.
     """
     from datetime import date
 
     ref_date = date.fromisoformat(as_of_date) if as_of_date else date.today()
-    positions = compute_positions(transactions)
+    positions = compute_positions(transactions, account=account)
 
-    # Index all buy dates per symbol for ±30-day wash-sale detection
-    buy_dates_by_sym: Dict[str, List[date]] = defaultdict(list)
+    # Index ALL buys per symbol across every account for ±30-day wash-sale checks
+    buy_events_by_sym: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for t in transactions:
         if str(t.get("side", "")).lower() == "buy" and t.get("date"):
             try:
-                buy_dates_by_sym[str(t["symbol"]).upper()].append(
-                    date.fromisoformat(str(t["date"])[:10])
-                )
+                bd = date.fromisoformat(str(t["date"])[:10])
             except ValueError:
                 continue
+            buy_events_by_sym[str(t["symbol"]).upper()].append(
+                {
+                    "date": bd,
+                    "account": _tx_account(t),
+                    "account_type": _tx_account_type(t),
+                    "qty": float(t.get("qty") or 0.0),
+                }
+            )
 
     candidates: List[Dict[str, Any]] = []
     total_loss = 0.0
     wash_count = 0
+    ira_permanent_count = 0
 
     for sym, pos in sorted(positions.items()):
         if pos["qty"] <= _EPS:
@@ -282,8 +354,13 @@ def find_tlh_candidates(
         if cur_px is None or cur_px <= 0:
             continue
 
-        sym_buys = buy_dates_by_sym.get(sym.upper(), [])
+        sym_buys = buy_events_by_sym.get(sym.upper(), [])
         for lot in pos.get("lots") or []:
+            lot_acct = str(lot.get("account") or "Taxable")
+            lot_acct_type = str(lot.get("account_type") or "taxable").lower()
+            if lot_acct_type in _TAX_ADVANTAGED_TYPES:
+                continue  # Tax-advantaged accounts cannot harvest tax losses
+
             qty = float(lot["qty"])
             cost = float(lot["cost_basis"])
             if qty <= _EPS or cost <= _EPS:
@@ -304,11 +381,47 @@ def find_tlh_candidates(
                 days_held = 0
             term = "long_term" if days_held > 365 else "short_term"
 
-            # Wash-sale risk: any buy within ±30 days of ref_date
-            recent_buys = [
-                bd.isoformat() for bd in sym_buys if abs((ref_date - bd).days) <= 30
+            # Wash-sale risk: any buy across ANY account within ±30 days of ref_date
+            triggers = [
+                {
+                    "date": ev["date"].isoformat(),
+                    "account": ev["account"],
+                    "account_type": ev["account_type"],
+                    "qty": round(ev["qty"], 6),
+                }
+                for ev in sym_buys
+                if abs((ref_date - ev["date"]).days) <= 30
             ]
-            wash_risk = len(recent_buys) > 0
+            wash_risk = len(triggers) > 0
+            if not wash_risk:
+                wash_scope = "none"
+                wash_reason = None
+            elif any(tr["account_type"] in _TAX_ADVANTAGED_TYPES for tr in triggers):
+                wash_scope = "cross_account_ira_permanent"
+                ira_permanent_count += 1
+                ira_accts = ", ".join(
+                    sorted(
+                        {
+                            tr["account"]
+                            for tr in triggers
+                            if tr["account_type"] in _TAX_ADVANTAGED_TYPES
+                        }
+                    )
+                )
+                dates_txt = ", ".join(tr["date"] for tr in triggers[:3])
+                wash_reason = (
+                    f"Permanent disallowance risk: ±30d buy in {ira_accts} "
+                    f"({dates_txt})"
+                )
+            elif any(tr["account"] != lot_acct for tr in triggers):
+                wash_scope = "cross_account_taxable"
+                dates_txt = ", ".join(tr["date"] for tr in triggers[:3])
+                wash_reason = f"Cross-account buy within ±30 days ({dates_txt})"
+            else:
+                wash_scope = "same_account"
+                dates_txt = ", ".join(tr["date"] for tr in triggers[:3])
+                wash_reason = f"Purchase within ±30 days ({dates_txt})"
+
             if wash_risk:
                 wash_count += 1
             total_loss += abs(unrealized)
@@ -316,6 +429,8 @@ def find_tlh_candidates(
             candidates.append(
                 {
                     "symbol": sym,
+                    "account": lot_acct,
+                    "account_type": lot_acct_type,
                     "lot_date": lot_date_str,
                     "qty": round(qty, 6),
                     "cost_basis": round(cost, 4),
@@ -327,21 +442,21 @@ def find_tlh_candidates(
                     "days_held": days_held,
                     "term": term,
                     "wash_sale_risk": wash_risk,
-                    "wash_sale_reason": (
-                        f"Purchase within ±30 days ({', '.join(recent_buys[:3])})"
-                        if wash_risk
-                        else None
-                    ),
+                    "wash_sale_scope": wash_scope,
+                    "wash_sale_triggers": triggers,
+                    "wash_sale_reason": wash_reason,
                 }
             )
 
     candidates.sort(key=lambda c: c["unrealized_loss"])
     return {
         "as_of_date": ref_date.isoformat(),
+        "account": account,
         "min_loss_usd": float(min_loss_usd),
         "min_loss_pct": float(min_loss_pct),
         "count": len(candidates),
         "total_harvestable_loss": round(total_loss, 2),
         "wash_sale_flagged_count": wash_count,
+        "ira_permanent_risk_count": ira_permanent_count,
         "candidates": candidates,
     }

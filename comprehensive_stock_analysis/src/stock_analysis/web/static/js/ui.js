@@ -363,6 +363,7 @@ export async function refreshStatusPill() {
 
 const ROUTE_ITEMS = [
   { kind: "View", title: "Home — Research Briefing", hash: "#/home", sub: "Landing hub" },
+  { kind: "View", title: "Macro & Factor Regime", hash: "#/macro", sub: "Yield curve, VIX, 11-sector rotation & style spreads" },
   { kind: "View", title: "Quantitative Screener", hash: "#/screener", sub: "Score & Universe Map" },
   { kind: "View", title: "Disclosures & Convergence", hash: "#/disclosures", sub: "Form 4, 13F, Congress" },
   { kind: "View", title: "Strategy Backtester", hash: "#/backtest", sub: "PIT simulation & validation" },

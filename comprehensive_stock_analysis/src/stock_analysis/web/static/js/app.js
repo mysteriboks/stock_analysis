@@ -2,6 +2,7 @@
 import { $, $$ } from "./util.js";
 import { initCommandPalette, refreshStatusPill } from "./ui.js";
 import { loadHome } from "./home.js";
+import { loadMacro } from "./macro.js";
 import { initAnalyzeForm, refreshSymbol } from "./analyze.js";
 import { renderReport, downloadReportPdf } from "./dashboard.js";
 import { renderDossier, initDossierChrome } from "./dossier.js";
@@ -19,6 +20,7 @@ import { initSettings } from "./settings.js";
 
 const VIEWS = {
   home: "view-home",
+  macro: "view-macro",
   new: "view-new",
   report: "view-report",
   screener: "view-screener",
@@ -36,6 +38,7 @@ const VIEWS = {
 
 const TITLES = {
   home: "Research Hub",
+  macro: "Macro & Factor Regime",
   new: "New Analysis",
   report: "Equity Cockpit",
   screener: "Quantitative Screener",
@@ -65,6 +68,9 @@ function route() {
   if (view === "report" && arg) {
     showView("report");
     renderDossier(arg);
+  } else if (view === "macro") {
+    showView("macro");
+    loadMacro();
   } else if (view === "screener") {
     showView("screener");
     loadScreener();

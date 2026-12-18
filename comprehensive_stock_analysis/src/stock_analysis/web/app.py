@@ -21,6 +21,7 @@ from .routes import (
     filing_diff,
     formulas,
     history,
+    macro,
     nl_search,
     portfolio,
     providers,
@@ -100,6 +101,7 @@ app.include_router(backtest.router)
 app.include_router(formulas.router)
 app.include_router(nl_search.router)
 app.include_router(filing_diff.router)
+app.include_router(macro.router)
 app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 

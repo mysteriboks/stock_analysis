@@ -52,9 +52,15 @@ def _holdings_weights(symbols: List[str]) -> Any:
 
 
 # ── Transactions ─────────────────────────────────────────────────────────────
+@router.get("/portfolio/accounts")
+def list_portfolio_accounts() -> Dict[str, Any]:
+    """Return distinct portfolio accounts with transaction counts."""
+    return {"accounts": db.list_portfolio_accounts()}
+
+
 @router.get("/portfolio/transactions", response_model=List[TransactionItem])
-def list_transactions() -> List[dict]:
-    return db.list_transactions()
+def list_transactions(account: Optional[str] = None) -> List[dict]:
+    return db.list_transactions(account=account)
 
 
 @router.post("/portfolio/transactions", response_model=TransactionItem, status_code=201)
@@ -85,17 +91,20 @@ def import_transactions_csv(req: CSVImportRequest) -> dict:
 
 # ── Positions (derived from transactions, enriched with a live quote) ────────
 @router.get("/portfolio/positions", response_model=List[PositionItem])
-def list_positions() -> List[dict]:
+def list_positions(account: Optional[str] = None) -> List[dict]:
     from ...tools.portfolio_ledger import compute_positions
 
-    txs = db.list_transactions()
-    positions = compute_positions(txs)
+    txs = db.list_transactions(account=account)
+    positions = compute_positions(txs, account=account)
     return [p for p in positions.values() if p["qty"] > 1e-9]
 
 
 # ── Dashboard (live-priced positions + historical value + benchmark) ─────────
 @router.get("/portfolio/dashboard")
-def portfolio_dashboard(benchmark: str = "SPY") -> Dict[str, Any]:
+def portfolio_dashboard(
+    benchmark: str = "SPY",
+    account: Optional[str] = None,
+) -> Dict[str, Any]:
     """Everything the portfolio view needs in one call: live-priced positions
     (market value, unrealized P&L, weight), realized P&L, a reconstructed
     historical value series, and a benchmark comparison (alpha/beta/Sharpe).
@@ -108,8 +117,8 @@ def portfolio_dashboard(benchmark: str = "SPY") -> Dict[str, Any]:
     )
     from ...tools.providers import ROUTER
 
-    txs = db.list_transactions()
-    positions = compute_positions(txs)
+    txs = db.list_transactions(account=account)
+    positions = compute_positions(txs, account=account)
     open_positions = {s: p for s, p in positions.items() if p["qty"] > 1e-9}
     empty: Dict[str, Any] = {
         "positions": [],
@@ -231,8 +240,9 @@ def portfolio_factor_xray(req: Optional[Dict[str, Any]] = None) -> Dict[str, Any
         model=inline_model,
     )
 
-    txs = db.list_transactions()
-    positions = compute_positions(txs)
+    account = body.get("account") or None
+    txs = db.list_transactions(account=account)
+    positions = compute_positions(txs, account=account)
     open_pos = {s: p for s, p in positions.items() if p["qty"] > 1e-9}
     if not open_pos:
         return {
@@ -394,8 +404,9 @@ def portfolio_xray_history(
 def portfolio_tlh_candidates(
     min_loss_usd: Optional[float] = None,
     min_loss_pct: Optional[float] = None,
+    account: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Scan open FIFO lots for tax-loss harvesting candidates & wash-sale risks."""
+    """Scan open taxable FIFO lots for TLH candidates & cross-account wash-sales."""
     from ...config.settings import settings
     from ...tools.portfolio_ledger import compute_positions, find_tlh_candidates
     from ...tools.providers import ROUTER
@@ -410,8 +421,9 @@ def portfolio_tlh_candidates(
         if min_loss_pct is not None
         else float(settings.tlh_min_loss_pct)
     )
-    txs = db.list_transactions()
-    positions = compute_positions(txs)
+    # Fetch all transactions so cross-account IRA/Roth ±30d buys are caught
+    all_txs = db.list_transactions()
+    positions = compute_positions(all_txs, account=account)
     open_syms = [s for s, p in positions.items() if p["qty"] > 1e-9]
     prices: Dict[str, float] = {}
     if open_syms:
@@ -422,5 +434,105 @@ def portfolio_tlh_candidates(
             if px is not None:
                 prices[s] = float(px)
     return find_tlh_candidates(
-        txs, prices, min_loss_usd=usd_floor, min_loss_pct=pct_floor
+        all_txs,
+        prices,
+        min_loss_usd=usd_floor,
+        min_loss_pct=pct_floor,
+        account=account,
     )
+
+
+def _cached_chart_etf_holdings(
+    symbol: str,
+) -> tuple[Optional[List[Dict[str, Any]]], str]:
+    """Return cached ETF holdings from ``<SYM>_chart_data.json`` if available."""
+    import json
+
+    from .._paths import chart_path
+
+    path = chart_path(symbol)
+    if path is None or not path.exists():
+        return None, ""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None, ""
+    prof = payload.get("etf_profile") or {}
+    holdings = prof.get("holdings") or prof.get("top_holdings")
+    if isinstance(holdings, list) and holdings:
+        return holdings, str(prof.get("holdings_source") or "chart_cache")
+    return None, ""
+
+
+@router.post("/portfolio/lookthrough")
+def portfolio_lookthrough(req: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Compute true single-stock look-through weights across stocks and ETFs."""
+    from ...config.settings import settings
+    from ...tools.etf_holdings import fetch_sec_etf_holdings
+    from ...tools.etf_lookthrough import compute_lookthrough_exposure
+    from ...tools.portfolio_ledger import compute_positions
+    from ...tools.providers import ROUTER
+
+    body = req or {}
+    account = body.get("account") or None
+    refresh_etfs = bool(body.get("refresh_etfs", False))
+
+    txs = db.list_transactions(account=account)
+    positions = compute_positions(txs, account=account)
+    open_pos = {s: p for s, p in positions.items() if p["qty"] > 1e-9}
+    if not open_pos:
+        out = compute_lookthrough_exposure(
+            [],
+            {},
+            concentration_threshold_pct=settings.lookthrough_concentration_warn_pct,
+        )
+        out["account"] = account or "All Accounts"
+        return out
+
+    symbols = list(open_pos.keys())
+    quotes = ROUTER.get_batch_quotes(symbols)
+    priced_positions: List[Dict[str, Any]] = []
+    etf_holdings_map: Dict[str, List[Dict[str, Any]]] = {}
+    etf_sources: Dict[str, str] = {}
+
+    for sym, pos in open_pos.items():
+        q = quotes.get(sym) or ROUTER.get_quote(sym) or {}
+        px = q.get("price")
+        mv = (
+            float(px) * float(pos["qty"])
+            if px is not None and float(px) > 0
+            else float(pos["cost_basis_total"])
+        )
+        priced_positions.append({"symbol": sym, "market_value": mv})
+
+        cached_rows, cached_src = _cached_chart_etf_holdings(sym)
+        if cached_rows and not refresh_etfs:
+            etf_holdings_map[sym] = cached_rows
+            etf_sources[sym] = cached_src
+            continue
+
+        prov_etf = ROUTER.get_etf_holdings(sym) or {}
+        prov_rows = prov_etf.get("holdings") or prov_etf.get("top_holdings") or []
+        is_etf = bool(prov_rows or prov_etf.get("sector_weightings_pct"))
+        if is_etf or refresh_etfs:
+            sec_res = fetch_sec_etf_holdings(sym) or {}
+            sec_rows = sec_res.get("holdings") or []
+            if sec_rows:
+                etf_holdings_map[sym] = sec_rows
+                etf_sources[sym] = str(sec_res.get("source") or "sec_nport")
+                continue
+        if isinstance(prov_rows, list) and prov_rows:
+            etf_holdings_map[sym] = prov_rows
+            etf_sources[sym] = str(prov_etf.get("source") or "provider")
+        elif cached_rows:
+            etf_holdings_map[sym] = cached_rows
+            etf_sources[sym] = cached_src
+
+    out = compute_lookthrough_exposure(
+        priced_positions,
+        etf_holdings_map,
+        concentration_threshold_pct=settings.lookthrough_concentration_warn_pct,
+        etf_sources=etf_sources,
+    )
+    out["account"] = account or "All Accounts"
+    return out

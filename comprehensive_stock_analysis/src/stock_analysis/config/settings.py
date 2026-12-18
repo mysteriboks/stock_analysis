@@ -214,6 +214,12 @@ class Settings(BaseSettings):
     tlh_min_loss_usd: float = Field(250.0, validation_alias="TLH_MIN_LOSS_USD")
     tlh_min_loss_pct: float = Field(5.0, validation_alias="TLH_MIN_LOSS_PCT")
 
+    # ── Look-through & macro regime (Phase F) ────────────────────────────────
+    lookthrough_concentration_warn_pct: float = Field(
+        10.0, validation_alias="LOOKTHROUGH_CONCENTRATION_WARN_PCT"
+    )
+    macro_cache_ttl: int = Field(14400, validation_alias="MACRO_CACHE_TTL")
+
     # ── Validators ────────────────────────────────────────────────────────────
 
     @field_validator(

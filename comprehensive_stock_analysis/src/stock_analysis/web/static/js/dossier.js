@@ -32,6 +32,7 @@ const TABS = [
   { id: "insiders", label: "Insiders & Congress" },
   { id: "institutions", label: "Institutions & 13F" },
   { id: "earnings", label: "Earnings" },
+  { id: "options", label: "Options & Vol" },
   { id: "income", label: "Income Statement" },
   { id: "cashflow", label: "Cash Flow" },
   { id: "balance", label: "Balance Sheet" },
@@ -287,6 +288,7 @@ function renderActiveTab() {
   else if (activeTab === "insiders") renderInsidersTab(host, d);
   else if (activeTab === "institutions") renderInstitutionsTab(host, d);
   else if (activeTab === "earnings") renderEarningsTab(host, d);
+  else if (activeTab === "options") renderOptionsTab(host, d);
   else if (activeTab === "income") renderStatementTab(host, d, "income");
   else if (activeTab === "cashflow") renderStatementTab(host, d, "cashflow");
   else if (activeTab === "balance") renderStatementTab(host, d, "balance");
@@ -2197,4 +2199,127 @@ function renderFilingAndAiTab(host, d) {
       )
     );
   }
+}
+
+/* ── Options & Volatility Tab (Phase F.4) ────────────────────────────────── */
+
+async function renderOptionsTab(host, d) {
+  const sym = d.symbol;
+  host.append(el("div", { class: "skeleton", style: "height:140px;margin-bottom:14px" }));
+
+  let opt;
+  try {
+    opt = await fetchJSON(`/api/stock/${encodeURIComponent(sym)}/options`);
+  } catch (err) {
+    host.innerHTML = "";
+    host.append(el("div", { class: "panel" }, el("p", { class: "neg" }, `Options analytics unavailable: ${err.message}`)));
+    return;
+  }
+  if (activeSymbol !== sym || activeTab !== "options") return;
+  host.innerHTML = "";
+
+  const rv = opt.realized_vol || {};
+  host.append(
+    el("div", { class: "tiles", style: "margin-bottom:16px" },
+      el("div", { class: "tile" },
+        el("div", { class: "k" }, "ATM Implied Vol"),
+        el("div", { class: "v num" }, opt.atm_iv_pct != null ? `${fmtNum(opt.atm_iv_pct, 1)}%` : "—"),
+      ),
+      el("div", { class: "tile" },
+        el("div", { class: "k" }, "30D Realized Vol"),
+        el("div", { class: "v num" }, rv.rv_30d_pct != null ? `${fmtNum(rv.rv_30d_pct, 1)}%` : "—"),
+      ),
+      el("div", { class: "tile" },
+        el("div", { class: "k" }, "IV / RV Ratio"),
+        el("div", { class: "v num" }, opt.iv_rv_ratio != null ? `${fmtNum(opt.iv_rv_ratio, 2)}x` : "—"),
+      ),
+      el("div", { class: "tile" },
+        el("div", { class: "k" }, opt.near_expiration ? `Straddle Move (${opt.near_expiration})` : "Implied Move"),
+        el("div", { class: "v num" }, opt.straddle_implied_move_pct != null ? `±${fmtNum(opt.straddle_implied_move_pct, 2)}%` : "—"),
+      ),
+      el("div", { class: "tile" },
+        el("div", { class: "k" }, "Put / Call OI"),
+        el("div", { class: "v num" }, opt.put_call_oi_ratio != null ? `${fmtNum(opt.put_call_oi_ratio, 2)}x` : "—"),
+      ),
+    )
+  );
+
+  if (!opt.available) {
+    host.append(
+      el("div", { class: "panel" },
+        sectionHead("⚡", "slate", "Listed Options Unavailable", opt.reason || "No listed options chain found for this security."),
+        el("p", { class: "muted", style: "margin-top:8px" },
+          `Historical Volatility: 30D ${rv.rv_30d_pct != null ? fmtNum(rv.rv_30d_pct, 1) + "%" : "—"} · 60D ${rv.rv_60d_pct != null ? fmtNum(rv.rv_60d_pct, 1) + "%" : "—"} · 90D ${rv.rv_90d_pct != null ? fmtNum(rv.rv_90d_pct, 1) + "%" : "—"}`)
+      )
+    );
+    return;
+  }
+
+  const strikes = opt.strike_profile || [];
+  if (strikes.length && typeof Chart !== "undefined") {
+    const oiCanvas = el("canvas");
+    host.append(
+      el("div", { class: "panel", style: "margin-bottom:16px" },
+        sectionHead("📊", "cyan", `Open Interest by Strike (${opt.near_expiration})`, `Spot $${fmtNum(opt.spot, 2)} · Call OI ${fmtNum(opt.total_call_oi, 0)} vs Put OI ${fmtNum(opt.total_put_oi, 0)}`),
+        el("div", { style: "position:relative;height:240px;margin-top:10px" }, oiCanvas),
+      )
+    );
+    const th = theme();
+    charts.push(new Chart(oiCanvas.getContext("2d"), {
+      type: "bar",
+      data: {
+        labels: strikes.map((s) => `$${fmtNum(s.strike, 1)}`),
+        datasets: [
+          { label: "Call OI", data: strikes.map((s) => s.call_oi), backgroundColor: th.pos + "cc" },
+          { label: "Put OI", data: strikes.map((s) => s.put_oi), backgroundColor: th.neg + "cc" },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: th.text, boxWidth: 12 } } },
+        scales: {
+          x: { ticks: { color: th.faint }, grid: { display: false } },
+          y: { ticks: { color: th.faint }, grid: { color: th.grid } },
+        },
+      },
+    }));
+  }
+
+  const calls = opt.covered_calls || [];
+  const puts = opt.protective_puts || [];
+  host.append(
+    el("div", { class: "grid-2" },
+      el("div", { class: "panel" },
+        sectionHead("🛡", "green", `Covered Call Scenarios (${opt.monthly_expiration || ""} · ${opt.monthly_dte || 0}d)`, "Income yield and max upside vs. current spot"),
+        calls.length
+          ? el("table", { class: "peers", style: "margin-top:10px" },
+            el("thead", {}, el("tr", {}, ["Tier", "Strike", "Mid", "Yield", "Ann. Yield", "Max Up"].map((h) => el("th", {}, h)))),
+            el("tbody", {}, ...calls.map((c) => el("tr", {},
+              el("td", {}, el("strong", {}, c.label)),
+              el("td", { class: "num" }, fmtMoney(c.strike)),
+              el("td", { class: "num" }, fmtMoney(c.mid)),
+              el("td", { class: "num pos" }, `${fmtNum(c.premium_yield_pct, 2)}%`),
+              el("td", { class: "num pos" }, `${fmtNum(c.annualized_yield_pct, 1)}%`),
+              el("td", { class: "num" }, `${fmtNum(c.max_upside_pct, 2)}%`),
+            ))))
+          : el("p", { class: "muted", style: "margin-top:8px" }, "No covered-call strikes available."),
+      ),
+      el("div", { class: "panel" },
+        sectionHead("☂", "amber", `Protective Put Scenarios (${opt.monthly_expiration || ""} · ${opt.monthly_dte || 0}d)`, "Downside hedge cost and floor"),
+        puts.length
+          ? el("table", { class: "peers", style: "margin-top:10px" },
+            el("thead", {}, el("tr", {}, ["Tier", "Strike", "Mid", "Cost", "Floor Loss", "Breakeven"].map((h) => el("th", {}, h)))),
+            el("tbody", {}, ...puts.map((p) => el("tr", {},
+              el("td", {}, el("strong", {}, p.label)),
+              el("td", { class: "num" }, fmtMoney(p.strike)),
+              el("td", { class: "num" }, fmtMoney(p.mid)),
+              el("td", { class: "num neg" }, `${fmtNum(p.cost_pct, 2)}%`),
+              el("td", { class: "num neg" }, `${fmtNum(p.max_loss_pct, 2)}%`),
+              el("td", { class: "num" }, fmtMoney(p.breakeven)),
+            ))))
+          : el("p", { class: "muted", style: "margin-top:8px" }, "No protective-put strikes available."),
+      ),
+    )
+  );
 }

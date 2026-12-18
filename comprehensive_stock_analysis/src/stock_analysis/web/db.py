@@ -141,15 +141,17 @@ CREATE TABLE IF NOT EXISTS rules (
 );
 CREATE INDEX IF NOT EXISTS idx_rules_symbol ON rules(symbol);
 CREATE TABLE IF NOT EXISTS transactions (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    symbol     TEXT NOT NULL,
-    side       TEXT NOT NULL,      -- 'buy' or 'sell'
-    qty        REAL NOT NULL,
-    price      REAL NOT NULL,
-    fees       REAL NOT NULL DEFAULT 0,
-    date       TEXT NOT NULL,      -- transaction date (ISO), not created_at
-    note       TEXT DEFAULT '',
-    created_at TEXT NOT NULL
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol       TEXT NOT NULL,
+    side         TEXT NOT NULL,      -- 'buy' or 'sell'
+    qty          REAL NOT NULL,
+    price        REAL NOT NULL,
+    fees         REAL NOT NULL DEFAULT 0,
+    date         TEXT NOT NULL,      -- transaction date (ISO), not created_at
+    note         TEXT DEFAULT '',
+    account      TEXT NOT NULL DEFAULT 'Taxable',
+    account_type TEXT NOT NULL DEFAULT 'taxable',
+    created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_transactions_symbol ON transactions(symbol);
 CREATE TABLE IF NOT EXISTS scoring_models (
@@ -326,6 +328,24 @@ def init_db() -> None:
             conn.execute(
                 "ALTER TABLE rules ADD COLUMN params TEXT NOT NULL DEFAULT '{}'"
             )
+        tx_columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(transactions)").fetchall()
+        }
+        if "account" not in tx_columns:
+            conn.execute(
+                "ALTER TABLE transactions ADD COLUMN account "
+                "TEXT NOT NULL DEFAULT 'Taxable'"
+            )
+        if "account_type" not in tx_columns:
+            conn.execute(
+                "ALTER TABLE transactions ADD COLUMN account_type "
+                "TEXT NOT NULL DEFAULT 'taxable'"
+            )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_transactions_account "
+            "ON transactions(account)"
+        )
         conn.commit()
     _import_legacy_watchlist()
     _initialized = True
@@ -787,11 +807,13 @@ def record_rule_fired(rule_id: str) -> None:
 # ── Transactions (portfolio holdings ledger) ──────────────────────────────────
 def add_transaction(tx: Dict[str, Any]) -> int:
     _ensure()
+    account = str(tx.get("account") or "Taxable").strip() or "Taxable"
+    account_type = str(tx.get("account_type") or "taxable").strip().lower() or "taxable"
     with _connect() as conn:
         cursor = conn.execute(
             "INSERT INTO transactions (symbol, side, qty, price, fees, "
-            "date, note, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "date, note, account, account_type, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 tx["symbol"],
                 tx["side"],
@@ -800,6 +822,8 @@ def add_transaction(tx: Dict[str, Any]) -> int:
                 float(tx.get("fees") or 0),
                 tx["date"],
                 tx.get("note", ""),
+                account,
+                account_type,
                 tx.get("created_at") or _now_iso(),
             ),
         )
@@ -817,8 +841,8 @@ def add_transactions(txs: List[Dict[str, Any]]) -> int:
     with _connect() as conn:
         conn.executemany(
             "INSERT INTO transactions (symbol, side, qty, price, fees, "
-            "date, note, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "date, note, account, account_type, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 (
                     tx["symbol"],
@@ -828,6 +852,9 @@ def add_transactions(txs: List[Dict[str, Any]]) -> int:
                     float(tx.get("fees") or 0),
                     tx["date"],
                     tx.get("note", ""),
+                    str(tx.get("account") or "Taxable").strip() or "Taxable",
+                    str(tx.get("account_type") or "taxable").strip().lower()
+                    or "taxable",
                     tx.get("created_at") or _now_iso(),
                 )
                 for tx in txs
@@ -837,18 +864,36 @@ def add_transactions(txs: List[Dict[str, Any]]) -> int:
     return len(txs)
 
 
-def list_transactions(symbol: Optional[str] = None) -> List[Dict[str, Any]]:
+def list_transactions(
+    symbol: Optional[str] = None,
+    account: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    _ensure()
+    clauses: List[str] = []
+    params: List[Any] = []
+    if symbol:
+        clauses.append("symbol = ?")
+        params.append(symbol)
+    if account:
+        clauses.append("account = ?")
+        params.append(account)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    sql = f"SELECT * FROM transactions{where} ORDER BY date ASC, id ASC"
+    with _connect() as conn:
+        rows = conn.execute(sql, tuple(params)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_portfolio_accounts() -> List[Dict[str, Any]]:
+    """Return distinct portfolio accounts with transaction counts."""
     _ensure()
     with _connect() as conn:
-        if symbol:
-            rows = conn.execute(
-                "SELECT * FROM transactions WHERE symbol = ? ORDER BY date ASC, id ASC",
-                (symbol,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM transactions ORDER BY date ASC, id ASC"
-            ).fetchall()
+        rows = conn.execute(
+            "SELECT account, account_type, COUNT(*) AS tx_count "
+            "FROM transactions "
+            "GROUP BY account, account_type "
+            "ORDER BY CASE account WHEN 'Taxable' THEN 0 ELSE 1 END, account ASC"
+        ).fetchall()
     return [dict(r) for r in rows]
 
 

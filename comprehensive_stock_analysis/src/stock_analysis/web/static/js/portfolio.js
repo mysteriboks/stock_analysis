@@ -6,24 +6,65 @@ import { toast } from "./ui.js";
 let charts = [];
 let recBySymbol = {};
 let xraySelection = "preset:weighted_ranking";
+let activeAccount = null;
 
 function destroyCharts() {
   charts.forEach((c) => { try { c.destroy(); } catch (_) {} });
   charts = [];
 }
 
+function acctQuery(prefix = "?") {
+  return activeAccount ? `${prefix}account=${encodeURIComponent(activeAccount)}` : "";
+}
+
 export async function loadPortfolio() {
   $("#tx-form").onsubmit = onAddTransaction;
   $("#tx-import-form").onsubmit = onImportCsv;
   $("#portfolio-refresh").onclick = onRefresh;
-  await Promise.all([loadTransactions(), loadDashboard()]);
+  await Promise.all([loadAccountsBar(), loadTransactions(), loadDashboard()]);
+}
+
+async function loadAccountsBar() {
+  const bar = $("#portfolio-account-pills");
+  if (!bar) return;
+  let accts = [];
+  try {
+    const res = await fetchJSON("/api/portfolio/accounts");
+    accts = res.accounts || [];
+  } catch (_) {
+    accts = [];
+  }
+  if (!accts.length) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  if (activeAccount && !accts.some((a) => a.account === activeAccount)) {
+    activeAccount = null;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML = "";
+  const makePill = (label, acctVal) => el("button", {
+    type: "button",
+    class: `seg-btn ${activeAccount === acctVal ? "is-active" : ""}`,
+    onclick: async () => {
+      activeAccount = acctVal;
+      await Promise.all([loadAccountsBar(), loadTransactions(), loadDashboard()]);
+    },
+  }, label);
+
+  const grp = el("div", { class: "seg-toggle", role: "group", "aria-label": "Account Filter" },
+    makePill("All Accounts", null),
+    ...accts.map((a) => makePill(`${a.account} (${a.tx_count})`, a.account)),
+  );
+  bar.append(grp);
 }
 
 async function onRefresh() {
   const btn = $("#portfolio-refresh");
   btn.disabled = true;
   try {
-    await loadDashboard();
+    await Promise.all([loadAccountsBar(), loadDashboard()]);
   } finally {
     btn.disabled = false;
   }
@@ -34,18 +75,19 @@ async function onRefresh() {
 async function loadTransactions() {
   let items = [];
   try {
-    items = await fetchJSON("/api/portfolio/transactions");
+    items = await fetchJSON(`/api/portfolio/transactions${acctQuery("?")}`);
   } catch (_) { items = []; }
   $("#tx-empty").classList.toggle("hidden", items.length > 0);
   const thead = $("#tx-body").closest("table").querySelector("thead");
   makeSortable(thead, $("#tx-body"), items.slice().reverse(), txRow, [
-    (t) => t.date, (t) => t.symbol, (t) => t.side, (t) => t.qty, (t) => t.price, (t) => t.fees, null,
+    (t) => t.date, (t) => t.account || "Taxable", (t) => t.symbol, (t) => t.side, (t) => t.qty, (t) => t.price, (t) => t.fees, null,
   ]);
 }
 
 function txRow(t) {
   const tr = el("tr", {});
   tr.append(el("td", {}, t.date));
+  tr.append(el("td", {}, el("span", { class: "chip" }, t.account || "Taxable")));
   tr.append(el("td", {}, el("div", { class: "wl-sym" }, t.symbol)));
   tr.append(el("td", {}, el("span", { class: "rec-badge " + (t.side === "buy" ? "badge-buy" : "badge-sell") }, t.side.toUpperCase())));
   tr.append(el("td", { class: "num" }, fmtNum(t.qty, 4)));
@@ -60,6 +102,8 @@ async function onAddTransaction(ev) {
   ev.preventDefault();
   const payload = {
     symbol: $("#tx-symbol").value.trim().toUpperCase(),
+    account: ($("#tx-account")?.value || "").trim() || "Taxable",
+    account_type: $("#tx-account-type")?.value || "taxable",
     side: $("#tx-side").value,
     qty: Number($("#tx-qty").value),
     price: Number($("#tx-price").value),
@@ -73,7 +117,7 @@ async function onAddTransaction(ev) {
     });
     $("#tx-symbol").value = ""; $("#tx-qty").value = ""; $("#tx-price").value = "";
     $("#tx-fees").value = ""; $("#tx-note").value = "";
-    await Promise.all([loadTransactions(), loadDashboard()]);
+    await Promise.all([loadAccountsBar(), loadTransactions(), loadDashboard()]);
   } catch (err) {
     toast(err.message, { type: "error" });
   }
@@ -83,7 +127,7 @@ async function onDeleteTransaction(id) {
   try {
     await fetchJSON(`/api/portfolio/transactions/${id}`, { method: "DELETE" });
   } catch (_) { /* 204 has no body */ }
-  await Promise.all([loadTransactions(), loadDashboard()]);
+  await Promise.all([loadAccountsBar(), loadTransactions(), loadDashboard()]);
 }
 
 async function onImportCsv(ev) {
@@ -98,7 +142,7 @@ async function onImportCsv(ev) {
     status.textContent = `Imported ${result.imported} transaction(s).`;
     status.className = "muted pos";
     $("#tx-import-text").value = "";
-    await Promise.all([loadTransactions(), loadDashboard()]);
+    await Promise.all([loadAccountsBar(), loadTransactions(), loadDashboard()]);
   } catch (err) {
     status.textContent = err.message;
     status.className = "muted neg";
@@ -112,7 +156,7 @@ async function loadDashboard() {
   destroyCharts();
   let data;
   try {
-    data = await fetchJSON("/api/portfolio/dashboard");
+    data = await fetchJSON(`/api/portfolio/dashboard${acctQuery("?")}`);
   } catch (_) {
     host.innerHTML = "";
     host.append(el("div", { class: "panel" }, el("p", { class: "muted" }, "Could not load portfolio data.")));
@@ -122,7 +166,9 @@ async function loadDashboard() {
   $("#portfolio-empty").classList.toggle("hidden", data.positions.length > 0);
   host.innerHTML = "";
   if (!data.positions.length) {
+    $("#portfolio-lookthrough")?.classList.add("hidden");
     $("#portfolio-xray")?.classList.add("hidden");
+    $("#portfolio-tlh")?.classList.add("hidden");
     return;
   }
 
@@ -139,6 +185,7 @@ async function loadDashboard() {
   if (data.benchmark_comparison) grid.append(chartPanel(`vs ${data.benchmark_symbol}`, benchmarkChart, data.benchmark_comparison));
   host.append(allocationAndTable(data));
   host.append(advisorVsPositionPanel(data.positions));
+  loadLookthroughPanel();
   loadPortfolioXray();
 }
 
@@ -200,6 +247,111 @@ async function loadPortfolioXray() {
 let tlhMinUsd = 250;
 let tlhMinPct = 5;
 
+async function loadLookthroughPanel(refreshEtfs = false) {
+  const host = $("#portfolio-lookthrough");
+  if (!host) return;
+  try {
+    const data = await fetchJSON("/api/portfolio/lookthrough", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account: activeAccount, refresh_etfs: refreshEtfs }),
+    });
+    const etfs = data.etf_positions || [];
+    const cons = data.constituents || [];
+    if (!cons.length) {
+      host.classList.add("hidden");
+      return;
+    }
+    host.classList.remove("hidden");
+    host.innerHTML = "";
+
+    const top15 = cons.slice(0, 15);
+    const barCanvas = el("canvas");
+    const warns = data.concentration_warnings || [];
+    const pairs = (data.overlap_matrix || {}).pairs || [];
+
+    const warnChips = warns.map((w) =>
+      el("span", { class: "rec-badge badge-sell" }, `⚠ ${w.symbol} ${fmtNum(w.total_pct, 1)}% (> ${fmtNum(w.threshold_pct, 0)}%)`)
+    );
+
+    const refreshBtn = el("button", {
+      type: "button",
+      class: "btn btn-ghost btn-sm",
+      onclick: () => loadLookthroughPanel(true),
+    }, "Refresh SEC N-PORT Holdings");
+
+    const overlapNode = pairs.length
+      ? el("div", { style: "margin-top:14px" },
+        el("h4", { style: "font-size:13px;margin-bottom:6px" }, "Pairwise ETF Holding Overlap"),
+        el("table", { class: "peers" },
+          el("thead", {}, el("tr", {}, ["ETF Pair", "Overlap Weight", "Shared Tickers", "Top Overlapping"].map((h) => el("th", {}, h)))),
+          el("tbody", {}, ...pairs.map((p) => el("tr", {},
+            el("td", {}, el("strong", {}, `${p.a} × ${p.b}`)),
+            el("td", { class: "num" }, `${fmtNum(p.overlap_pct, 1)}%`),
+            el("td", { class: "num" }, String(p.shared_count)),
+            el("td", { class: "muted" }, (p.top_shared || []).join(", ") || "—"),
+          ))),
+        ),
+      )
+      : null;
+
+    host.append(
+      el("div", { class: "panel" },
+        el("div", { class: "panel-toolbar" },
+          el("div", {},
+            el("h3", {}, "ETF Look-Through & True Exposure"),
+            el("p", { class: "panel-sub" }, etfs.length
+              ? `Unpacks ${etfs.map((e) => `${e.symbol} (${e.holdings_count})`).join(", ")} combined with direct equity positions.`
+              : "Effective single-stock look-through weights across all held positions."),
+          ),
+          refreshBtn,
+        ),
+        el("div", { class: "freshness-row", style: "margin-top:8px" },
+          el("span", { class: "chip" }, `Effective Positions: ${data.effective_holdings_count}`),
+          el("span", { class: "chip" }, `ETFs Unpacked: ${etfs.length}`),
+          ...warnChips,
+        ),
+        el("div", { style: "position:relative;height:280px;margin-top:12px" }, barCanvas),
+        overlapNode,
+      ),
+    );
+
+    if (typeof Chart !== "undefined") {
+      const th = theme();
+      charts.push(new Chart(barCanvas.getContext("2d"), {
+        type: "bar",
+        data: {
+          labels: top15.map((c) => c.symbol),
+          datasets: [
+            {
+              label: "Direct %",
+              data: top15.map((c) => c.direct_pct),
+              backgroundColor: th.accent,
+            },
+            {
+              label: "Via ETF %",
+              data: top15.map((c) => c.indirect_pct),
+              backgroundColor: "#f59e0b",
+            },
+          ],
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: "top", labels: { color: th.text, boxWidth: 12 } } },
+          scales: {
+            x: { stacked: true, ticks: { color: th.faint, callback: (v) => `${v}%` }, grid: { color: th.grid } },
+            y: { stacked: true, ticks: { color: th.text }, grid: { display: false } },
+          },
+        },
+      }));
+    }
+  } catch (_) {
+    host.classList.add("hidden");
+  }
+}
+
 async function renderTlhPanel() {
   const host = $("#portfolio-tlh");
   if (!host) return;
@@ -208,6 +360,7 @@ async function renderTlhPanel() {
       min_loss_usd: String(tlhMinUsd),
       min_loss_pct: String(tlhMinPct),
     });
+    if (activeAccount) params.set("account", activeAccount);
     const data = await fetchJSON(`/api/portfolio/tlh?${params}`);
     const cands = data.candidates || [];
     const stLoss = cands.filter((c) => c.term === "short_term").reduce((s, c) => s + Math.abs(c.unrealized_loss || 0), 0);
@@ -227,26 +380,36 @@ async function renderTlhPanel() {
 
     host.classList.remove("hidden");
     host.innerHTML = "";
+    const washBadge = (c) => {
+      if (!c.wash_sale_risk) return el("span", { class: "muted" }, "Clear");
+      if (c.wash_sale_scope === "cross_account_ira_permanent") {
+        return el("span", { class: "rec-badge badge-sell", title: c.wash_sale_reason || "" }, "⛔ Permanent Disallowance (IRA ±30d)");
+      }
+      if (c.wash_sale_scope === "cross_account_taxable") {
+        return el("span", { class: "rec-badge badge-sell", title: c.wash_sale_reason || "" }, "⚠ Cross-Account Wash Risk");
+      }
+      return el("span", { class: "rec-badge badge-sell", title: c.wash_sale_reason || "" }, "⚠ ±30d Wash Risk");
+    };
+
     const body = cands.length
       ? el("div", { style: "overflow-x:auto;margin-top:12px" },
         el("table", { class: "peers" },
           el("thead", {}, el("tr", {},
-            ["Symbol", "Lot Date", "Qty", "Cost", "Price", "Unrealized Loss", "Term", "Wash-Sale Risk"].map((h) => el("th", {}, h)))),
+            ["Symbol", "Account", "Lot Date", "Qty", "Cost", "Price", "Unrealized Loss", "Term", "Wash-Sale Risk"].map((h) => el("th", {}, h)))),
           el("tbody", {}, ...cands.map((c) => el("tr", {},
             el("td", {}, el("strong", {}, c.symbol)),
+            el("td", {}, el("span", { class: "chip" }, c.account || "Taxable")),
             el("td", {}, c.lot_date),
             el("td", { class: "num" }, fmtNum(c.qty, 4)),
             el("td", { class: "num" }, fmtMoney(c.cost_basis)),
             el("td", { class: "num" }, fmtMoney(c.current_price)),
             el("td", { class: "num neg" }, `${fmtMoney(c.unrealized_loss)} (${fmtNum(c.unrealized_loss_pct, 1)}%)`),
             el("td", {}, c.term === "long_term" ? "Long-Term" : "Short-Term"),
-            el("td", {}, c.wash_sale_risk
-              ? el("span", { class: "rec-badge badge-sell", title: c.wash_sale_reason || "" }, "⚠ ±30d Wash Risk")
-              : el("span", { class: "muted" }, "Clear")),
+            el("td", {}, washBadge(c)),
           ))),
         ))
       : el("p", { class: "muted", style: "margin-top:10px" },
-        `No open lots currently exceed -$${fmtNum(data.min_loss_usd, 0)} and -${fmtNum(data.min_loss_pct, 0)}% loss.`);
+        `No open taxable lots currently exceed -$${fmtNum(data.min_loss_usd, 0)} and -${fmtNum(data.min_loss_pct, 0)}% loss.`);
 
     host.append(
       el("div", { class: "panel" },
@@ -281,7 +444,10 @@ async function renderXrayBody(xrayHost, bodyHost) {
   bodyHost.innerHTML = "";
   bodyHost.append(el("p", { class: "muted", style: "margin-top:10px" }, "Scoring holdings…"));
   const [kind, id] = (xraySelection || "preset:weighted_ranking").split(":", 2);
-  const payload = kind === "model" ? { model_id: id } : { preset_id: id || "weighted_ranking" };
+  const payload = {
+    ...(kind === "model" ? { model_id: id } : { preset_id: id || "weighted_ranking" }),
+    ...(activeAccount ? { account: activeAccount } : {}),
+  };
 
   let data;
   try {

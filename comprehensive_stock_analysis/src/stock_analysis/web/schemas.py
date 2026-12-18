@@ -449,6 +449,14 @@ class TransactionCreateRequest(BaseModel):
     fees: float = Field(0.0, ge=0)
     date: str
     note: str = ""
+    account: str = "Taxable"
+    account_type: Literal["taxable", "ira", "roth_ira", "401k"] = "taxable"
+
+    @field_validator("account")
+    @classmethod
+    def _clean_account(cls, v: str) -> str:
+        s = (v or "").strip()
+        return s[:40] if s else "Taxable"
 
     @field_validator("symbol")
     @classmethod
@@ -479,6 +487,8 @@ class TransactionItem(BaseModel):
     fees: float
     date: str
     note: str = ""
+    account: str = "Taxable"
+    account_type: str = "taxable"
     created_at: str
 
 
