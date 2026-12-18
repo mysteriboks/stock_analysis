@@ -251,15 +251,26 @@ class ReportModel:
 
         House rule: a stop with no stated basis (volatility band,
         thesis-break price, risk budget) is omitted from client documents —
-        it reads as precision the analysis did not earn. The raw figure stays
-        in the JSON for the automation rules engine, which needs a level to
-        evaluate stop_loss_hit against. If the advisor ever writes a
-        `stop_loss_basis`, this property (and the renderers gating on it)
-        publishes the pair together.
+        it reads as precision the analysis did not earn. Inverted stops
+        (SELL stop <= price, BUY/HOLD stop >= price) are also suppressed.
         """
         if not str(self.rec.get("stop_loss_basis") or "").strip():
             return None
-        return _num(self.rec.get("stop_loss"))
+        stop = _num(self.rec.get("stop_loss"))
+        if stop is None or stop <= 0:
+            return None
+        px = self.price
+        rating = self.rating.upper()
+        if px and px > 0:
+            if "SELL" in rating and stop <= px:
+                return None
+            if ("BUY" in rating or rating == "HOLD") and stop >= px:
+                return None
+        return stop
+
+    @property
+    def stop_loss_label(self) -> str:
+        return "Short-cover stop" if "SELL" in self.rating.upper() else "Stop-loss"
 
     @property
     def rating(self) -> str:

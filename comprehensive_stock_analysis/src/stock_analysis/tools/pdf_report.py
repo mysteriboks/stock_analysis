@@ -204,15 +204,44 @@ _CAPTIONS = {
         "Cash generated against cash reinvested. The gap between operating "
         "cash flow and capital expenditure is what funds returns to holders."
     ),
-    "peers": (
-        "Comparable companies on growth against forward multiple; bubble area "
-        "is market capitalization and the subject is filled. Comparables are "
-        "screened to the subject's industry, then ranked by similarity of "
-        "size - a provider's raw peer list ranks by size alone and mixes in "
-        "businesses that are not comparable."
-    ),
     "segments": "Revenue by reporting segment, with share of the total.",
 }
+
+
+def _peer_scatter_caption(model: ReportModel) -> str:
+    """Caption for the peer scatter plot, truthful when the subject is excluded."""
+    rows = model.peers()
+    subj = next(
+        (
+            r
+            for r in rows
+            if r.get("is_subject") or str(r.get("symbol") or "").upper() == model.symbol
+        ),
+        None,
+    )
+    plotted = False
+    if subj is not None:
+        g = subj.get("revenue_growth_pct")
+        has_g = isinstance(g, (int, float)) and g == g
+        has_mult = _charts._sane_multiple(
+            subj.get("fwd_pe"), "fwd_pe"
+        ) or _charts._sane_multiple(subj.get("ev_to_ebitda"), "ev_to_ebitda")
+        plotted = bool(has_g and has_mult)
+    if plotted:
+        return (
+            "Comparable companies on growth against forward multiple; bubble area "
+            "is market capitalization and the subject is filled. Comparables are "
+            "screened to the subject's industry, then ranked by similarity of "
+            "size - a provider's raw peer list ranks by size alone and mixes in "
+            "businesses that are not comparable."
+        )
+    return (
+        "Comparable companies on growth against forward multiple; bubble area "
+        f"is market capitalization. {model.symbol} is excluded from the plot "
+        "because its forward multiple is negative or unavailable. Comparables "
+        "are screened to the subject's industry, then ranked by similarity of "
+        "size."
+    )
 
 
 # Which exhibit belongs under which narrative heading. First keyword match
@@ -885,7 +914,11 @@ def build_typst_source(
                 cap = (
                     _football_caption(model)
                     if exhibit == "football"
-                    else _CAPTIONS.get(exhibit, "")
+                    else (
+                        _peer_scatter_caption(model)
+                        if exhibit == "peers"
+                        else _CAPTIONS.get(exhibit, "")
+                    )
                 )
                 tail = f", caption: [{_inline(cap)}]" if cap else ""
                 src.append(
@@ -909,7 +942,11 @@ def build_typst_source(
             cap = (
                 _football_caption(model)
                 if name == "football"
-                else _CAPTIONS.get(name, "")
+                else (
+                    _peer_scatter_caption(model)
+                    if name == "peers"
+                    else _CAPTIONS.get(name, "")
+                )
             )
             tail = f", caption: [{_inline(cap)}]" if cap else ""
             src.append(

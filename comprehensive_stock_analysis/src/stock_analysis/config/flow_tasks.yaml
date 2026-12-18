@@ -44,6 +44,14 @@ shared:
       footnote digits, no '(source: ...)'. Sources belong in one closing
       section, never trailing individual sentences.
     - Never invent a number. Quote a price only from the stated as-of snapshot.
+    - Never conflate GAAP net loss with cash burn — cite operating cash flow
+      or free cash flow for cash burn, and separate non-cash charges from
+      operating cash outflows.
+    - Never assert ongoing equity issuance or dilution unless evidenced by
+      share-count growth or financing cash inflows in the supplied statements.
+    - On a SELL rating, any stop-loss is an upside short-cover stop strictly
+      above the last close; never state a stop-loss below the last close on
+      a SELL.
 
     MARKET SNAPSHOT: {snapshot_data}
 

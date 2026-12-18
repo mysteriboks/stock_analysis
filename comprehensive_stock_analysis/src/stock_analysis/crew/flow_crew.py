@@ -319,6 +319,30 @@ def _make_recommendation_guardrail(
                 "upside/downside or apply an explicit valuation discount/haircut "
                 "so target_price and reasoning agree with the rating.",
             )
+
+        raw_stop = rec.get("stop_loss")
+        if raw_stop is not None:
+            try:
+                stop_f = float(raw_stop)
+            except (TypeError, ValueError):
+                stop_f = None
+            if stop_f is not None and stop_f > 0:
+                if "SELL" in rating and stop_f <= current_price:
+                    return (
+                        False,
+                        f"Inverted stop_loss for SELL: stop_loss {stop_f:.2f} is "
+                        f"at or below current_price {current_price:.2f}. A stop-loss "
+                        "on a SELL rating is an upside short-cover risk limit and "
+                        "MUST be strictly above current_price (or null if omitted).",
+                    )
+                if ("BUY" in rating or rating == "HOLD") and stop_f >= current_price:
+                    return (
+                        False,
+                        f"Inverted stop_loss for {rating}: stop_loss {stop_f:.2f} "
+                        f"is at or above current_price {current_price:.2f}. For BUY "
+                        "or HOLD, stop_loss MUST be strictly below current_price "
+                        "(or null if omitted).",
+                    )
         return (True, passthru)
 
     return _guardrail
@@ -435,13 +459,40 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
         # The one price and date every stage must quote. Rendered as prose
         # rather than a JSON blob so the model has no field names to copy.
         snap = self.state.snapshot or {}
+        comp = (self.state.data.get("chart") or {}).get("company") or {}
+        issuer_prefix = ""
+        if comp.get("name"):
+            meta_parts = [
+                p
+                for p in (
+                    comp.get("exchange"),
+                    comp.get("sector"),
+                    comp.get("industry"),
+                    comp.get("headquarters"),
+                    f"CEO: {comp['ceo']}" if comp.get("ceo") else "",
+                    f"Employees: {comp['employees']}" if comp.get("employees") else "",
+                )
+                if p
+            ]
+            desc_raw = str(comp.get("description") or "").strip()
+            desc_clip = (
+                (desc_raw[:450].rstrip() + "…") if len(desc_raw) > 450 else desc_raw
+            )
+            issuer_prefix = (
+                f"VERIFIED ISSUER: {comp['name']} ({self.state.symbol})"
+                + (f" [{'; '.join(meta_parts)}]" if meta_parts else "")
+                + (f" — {desc_clip}" if desc_clip else "")
+                + f" Treat this profile as the authoritative verified identity of "
+                f"{self.state.symbol}; never speculate that {self.state.symbol} is "
+                "unverified or a different/historical entity.\n"
+            )
         # CrewAI injects today's date into every task (inject_date), which the
         # model then attaches to whatever price it is holding. Mid-session that
         # is false twice over: the price belongs to the prior close, and the
         # figure it quotes has already moved. The rule has to be stated, not
         # implied — a note said "IBM closed at $237.45 on August 19" at 11:27
         # ET with the market open and the price $236.53 an hour later.
-        base["snapshot_data"] = (
+        price_line = (
             f"{(snap.get('price_basis') or 'Close').capitalize()}: "
             f"${snap['price']} on {snap.get('price_date') or 'the last session'}. "
             "This is the ONLY share price you may quote, and "
@@ -453,6 +504,7 @@ class StockAnalysisFlow(Flow[StockAnalysisState]):
             if snap.get("price") is not None
             else "No verified price snapshot — do not quote a share price."
         )
+        base["snapshot_data"] = issuer_prefix + price_line
         base["analyst_data"] = _blob("analyst")
         base["financials_data"] = _blob("financials")
         base["ownership_data"] = _blob("ownership")

@@ -140,6 +140,12 @@ def build_forecast(
             )
             path.append(path[-1] * (1 + faded))
         path = path[:years]
+        # Guard against applying a deeply negative startup operating margin
+        # onto a multi-fold consensus revenue ramp (e.g. -143% margin * 60x
+        # revenue creates absurd -$300B+ phantom operating loss projections).
+        first_growth = (path[0] / base_rev - 1.0) if base_rev and path else 0.0
+        if base_margin < -50.0 and first_growth > 1.0:
+            return {}
 
         rows: List[Dict[str, Any]] = []
         prev_rev = base_rev

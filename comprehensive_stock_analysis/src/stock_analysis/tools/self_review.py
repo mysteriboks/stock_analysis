@@ -150,6 +150,33 @@ def _check_prose_multiple(
                 )
 
 
+def _check_inverted_stop_loss(model: ReportModel, issues: List[Dict[str, str]]) -> None:
+    stop = _num(model.rec.get("stop_loss"))
+    px = model.price
+    rating = str(model.rating or "").upper()
+    if stop is None or stop <= 0 or px is None or px <= 0:
+        return
+    if "SELL" in rating and stop <= px:
+        issues.append(
+            _issue(
+                "error",
+                "inverted_stop_loss",
+                f"SELL stop_loss ${stop:,.2f} is at or below current price "
+                f"${px:,.2f}; a Sell stop must be an upside short-cover level "
+                "above the current price",
+            )
+        )
+    elif ("BUY" in rating or rating == "HOLD") and stop >= px:
+        issues.append(
+            _issue(
+                "error",
+                "inverted_stop_loss",
+                f"{rating} stop_loss ${stop:,.2f} is at or above current price "
+                f"${px:,.2f}; a Buy/Hold stop must sit below the current price",
+            )
+        )
+
+
 def audit_report_draft(symbol: str, narrative: str) -> Dict[str, Any]:
     """Audit a generated narrative and rendered exhibits before final output.
 
@@ -161,6 +188,7 @@ def audit_report_draft(symbol: str, narrative: str) -> Dict[str, Any]:
     text = narrative or ""
 
     _check_prose_market_cap(text, model.market_cap, issues)
+    _check_inverted_stop_loss(model, issues)
     _check_prose_multiple(
         text,
         (_PE_BEFORE_RE, _PE_AFTER_RE),

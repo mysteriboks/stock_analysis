@@ -335,7 +335,8 @@ _HTML_TEMPLATE = """\
     {% endif %}
 
     {% if inv_rec.get('stop_loss') %}
-        <div class="stat"><div class="label">Stop Loss</div>
+        {% set stop_lbl = 'Short-cover stop' if 'SELL' in rating else 'Stop Loss' %}
+        <div class="stat"><div class="label">{{ stop_lbl }}</div>
             <div class="value">${{ inv_rec['stop_loss'] }}</div></div>
     {% endif %}
 
@@ -1893,7 +1894,11 @@ class ReportGeneratorTool(BaseTool):
             ("Target Price", data.get("target_price")),
             # Same house rule as the template tile: no basis, no exhibit.
             (
-                "Stop Loss",
+                (
+                    "Short-cover Stop"
+                    if "SELL" in str(data.get("recommendation", "")).upper()
+                    else "Stop Loss"
+                ),
                 data.get("stop_loss") if data.get("stop_loss_basis") else None,
             ),
             ("Time Horizon", data.get("time_horizon")),
