@@ -692,8 +692,12 @@ self_review:
     {authoritative_facts}
 
     Make minimal, surgical edits to the draft below to resolve ONLY the listed
-    discrepancies while preserving all `## ` section headings, the investment
-    thesis structure, and the client-facing prose voice.
+    discrepancies while ensuring consistent end-to-end messaging across every
+    section (Investment Thesis, Business Overview, Financial Performance, Risks,
+    and Valuation & Recommendation) — reconciling rating, target price, stop-loss
+    policy, verified issuer identity, and cash-flow vs. net-income figures
+    against the authoritative figures above before final publication. Preserve
+    all `## ` section headings and the client-facing prose voice.
 
     Your final answer must be ONLY the corrected markdown research narrative
     beginning directly with '## Investment Thesis' — no notes or changelog.
