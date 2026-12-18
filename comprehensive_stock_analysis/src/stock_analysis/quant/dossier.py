@@ -409,6 +409,81 @@ def _prices_and_returns_from_chart_data(
     )
 
 
+def _overlay_fresh_chart_prices(
+    prices: Dict[str, Any], chart_data: Dict[str, Any], chart_as_of: str
+) -> None:
+    """Append newer chart_data bars onto parquet history and refresh range_52w."""
+    bars = prices.setdefault("bars", [])
+    last_bar_date = str(bars[-1]["date"])[:10] if bars else ""
+    hist_pts: List[Tuple[str, float, Dict[str, Any]]] = []
+    for row in chart_data.get("price_history") or []:
+        if not isinstance(row, dict):
+            continue
+        dt_str = str(row.get("date") or "")[:10]
+        c_val = _clean_num(row.get("close"), 4)
+        if not dt_str or c_val is None or c_val <= 0 or dt_str <= last_bar_date:
+            continue
+        hist_pts.append((dt_str, float(c_val), row))
+    hist_pts.sort(key=lambda item: item[0])
+    for dt_str, c_val, row in hist_pts:
+        bars.append(
+            {
+                "date": dt_str,
+                "open": _clean_num(row.get("open"), 2) or _clean_num(c_val, 2),
+                "high": _clean_num(row.get("high"), 2) or _clean_num(c_val, 2),
+                "low": _clean_num(row.get("low"), 2) or _clean_num(c_val, 2),
+                "close": _clean_num(c_val, 2),
+                "adj_close": _clean_num(c_val, 4),
+                "volume": int(_clean_num(row.get("volume"), 0) or 0),
+                "sma50": None,
+                "sma200": None,
+            }
+        )
+        last_bar_date = dt_str
+
+    ks = chart_data.get("key_stats") or {}
+    snap = chart_data.get("snapshot") or {}
+    cur = _clean_num(ks.get("current_price") or snap.get("price"), 2)
+    if cur is not None and cur > 0 and chart_as_of and chart_as_of > last_bar_date:
+        bars.append(
+            {
+                "date": chart_as_of,
+                "open": cur,
+                "high": cur,
+                "low": cur,
+                "close": cur,
+                "adj_close": cur,
+                "volume": 0,
+                "sma50": None,
+                "sma200": None,
+            }
+        )
+
+    if cur is None and bars:
+        cur = _clean_num(bars[-1].get("close"), 2)
+    if chart_as_of:
+        prices["as_of"] = chart_as_of
+
+    r52 = dict(prices.get("range_52w") or {})
+    hi = _clean_num(ks.get("high_52w"), 2) or _clean_num(r52.get("high"), 2)
+    lo = _clean_num(ks.get("low_52w"), 2) or _clean_num(r52.get("low"), 2)
+    if cur is not None:
+        if hi is not None:
+            hi = max(hi, cur)
+        if lo is not None:
+            lo = min(lo, cur)
+        r52["current"] = cur
+    if hi is not None:
+        r52["high"] = hi
+    if lo is not None:
+        r52["low"] = lo
+    if cur is not None and hi and hi > 0:
+        r52["pct_below_high"] = _clean_num(((cur / hi) - 1.0) * 100.0, 1)
+    if cur is not None and lo and lo > 0:
+        r52["pct_above_low"] = _clean_num(((cur / lo) - 1.0) * 100.0, 1)
+    prices["range_52w"] = r52
+
+
 def _statements_from_chart_data(
     chart_data: Dict[str, Any],
 ) -> Dict[str, List[Dict[str, Any]]]:
@@ -522,34 +597,60 @@ def _hydrate_metrics_from_chart_data(
     chart_data: Dict[str, Any],
     prices: Dict[str, Any],
     returns_compared: List[Dict[str, Any]],
+    *,
+    overwrite: bool = False,
 ) -> None:
     ks = chart_data.get("key_stats") or {}
     snap = chart_data.get("snapshot") or {}
 
-    def _put(k: str, v: Any) -> None:
-        if k not in metrics and v is not None:
+    def _put(k: str, v: Any, *, prefer_fresh: bool = False) -> None:
+        if v is not None and (metrics.get(k) is None or (prefer_fresh and overwrite)):
             metrics[k] = v
 
-    _put("close_price", _clean_num(ks.get("current_price") or snap.get("price"), 2))
-    _put("market_cap", _clean_num(ks.get("market_cap") or snap.get("market_cap"), 0))
-    _put("pe_ratio", _clean_num(ks.get("pe_ratio"), 2))
+    _put(
+        "close_price",
+        _clean_num(ks.get("current_price") or snap.get("price"), 2),
+        prefer_fresh=True,
+    )
+    _put(
+        "market_cap",
+        _clean_num(ks.get("market_cap") or snap.get("market_cap"), 0),
+        prefer_fresh=True,
+    )
+    _put("pe_ratio", _clean_num(ks.get("pe_ratio"), 2), prefer_fresh=True)
     if clean_pe := metrics.get("pe_ratio"):
         try:
             if float(clean_pe) > 0:
-                _put("earnings_yield", _clean_num(1.0 / float(clean_pe), 4))
+                _put(
+                    "earnings_yield",
+                    _clean_num(1.0 / float(clean_pe), 4),
+                    prefer_fresh=True,
+                )
         except (TypeError, ValueError):
             pass
-    _put("ev_to_ebitda", _clean_num(ks.get("ev_to_ebitda"), 2))
-    _put("peg_ratio", _clean_num(ks.get("peg"), 2))
-    _put("beta", _clean_num(ks.get("beta"), 2))
+    _put("ev_to_ebitda", _clean_num(ks.get("ev_to_ebitda"), 2), prefer_fresh=True)
+    _put("peg_ratio", _clean_num(ks.get("peg"), 2), prefer_fresh=True)
+    _put("beta", _clean_num(ks.get("beta"), 2), prefer_fresh=True)
     if ks.get("fcf_yield_pct") is not None:
-        _put("fcf_yield", _clean_num(float(ks["fcf_yield_pct"]) / 100.0, 4))
+        _put(
+            "fcf_yield",
+            _clean_num(float(ks["fcf_yield_pct"]) / 100.0, 4),
+            prefer_fresh=True,
+        )
 
     r52 = prices.get("range_52w") or {}
     if r52.get("pct_below_high") is not None:
-        _put("pct_from_52w_high", _clean_num(float(r52["pct_below_high"]) / 100.0, 4))
+        _put(
+            "pct_from_52w_high",
+            _clean_num(float(r52["pct_below_high"]) / 100.0, 4),
+            prefer_fresh=True,
+        )
     if r52.get("pct_above_low") is not None:
-        _put("pct_from_52w_low", _clean_num(float(r52["pct_above_low"]) / 100.0, 4))
+        _put(
+            "pct_from_52w_low",
+            _clean_num(float(r52["pct_above_low"]) / 100.0, 4),
+            prefer_fresh=True,
+        )
 
     inc_src = (chart_data.get("financials") or {}).get("annual_income") or {}
     if isinstance(inc_src, dict) and inc_src:
@@ -1125,6 +1226,15 @@ def build_stock_dossier(
     if uni_row is None and snap_row is None and not chart_data:
         raise LookupError(f"Symbol {sym} not found in universe or local reports")
 
+    chart_snap = chart_data.get("snapshot") or {}
+    chart_as_of = str(
+        chart_snap.get("price_date") or chart_data.get("data_fetched_at") or ""
+    )[:10]
+    snap_as_of = str(snap_meta.get("date") or "")[:10]
+    chart_is_newer = bool(
+        chart_data and chart_as_of and (not snap_as_of or chart_as_of > snap_as_of)
+    )
+
     sec_id = str((snap_row or uni_row or {}).get("security_id") or "") or None
     cik_raw = (snap_row or uni_row or {}).get("cik")
     cik = str(cik_raw).zfill(10) if cik_raw and str(cik_raw) != "nan" else None
@@ -1150,10 +1260,18 @@ def build_stock_dossier(
 
     bm_df = load_benchmarks(resolved_dir)
     prices, returns_compared = _build_price_and_returns(sec_id, bm_df, resolved_dir)
+    price_as_of = str(prices.get("as_of") or "")[:10]
+    chart_price_is_newer = bool(
+        chart_data and chart_as_of and (not price_as_of or chart_as_of > price_as_of)
+    )
     if not prices.get("bars") and chart_data.get("price_history"):
         prices, fallback_ret = _prices_and_returns_from_chart_data(chart_data)
         if not returns_compared:
             returns_compared = fallback_ret
+        if chart_as_of:
+            _overlay_fresh_chart_prices(prices, chart_data, chart_as_of)
+    elif chart_price_is_newer and chart_data:
+        _overlay_fresh_chart_prices(prices, chart_data, chart_as_of)
 
     statements = _build_annual_statements(cik, resolved_dir)
     if (
@@ -1196,7 +1314,16 @@ def build_stock_dossier(
         {"month": m, "bought": round(v["bought"], 2), "sold": round(v["sold"], 2)}
         for m, v in sorted(monthly_buckets.items())[-14:]
     ]
-    mcap = _clean_num((snap_row or {}).get("market_cap"), 0)
+    fresh_mcap = _clean_num(
+        (chart_data.get("key_stats") or {}).get("market_cap")
+        or (chart_data.get("snapshot") or {}).get("market_cap"),
+        0,
+    )
+    mcap = (
+        fresh_mcap
+        if (chart_is_newer and fresh_mcap)
+        else _clean_num((snap_row or {}).get("market_cap"), 0)
+    )
     ins_summary = {
         "net_90d_usd": round(net_buy_90, 2),
         "net_90d_pct_mcap": (
@@ -1239,7 +1366,11 @@ def build_stock_dossier(
                 clean_metrics[k] = str(v)
 
     _hydrate_metrics_from_chart_data(
-        clean_metrics, chart_data, prices, returns_compared
+        clean_metrics,
+        chart_data,
+        prices,
+        returns_compared,
+        overwrite=chart_is_newer,
     )
     exchange_str = str(
         (snap_row or uni_row or {}).get("exchange")
