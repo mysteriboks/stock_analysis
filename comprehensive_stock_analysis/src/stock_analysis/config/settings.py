@@ -208,7 +208,7 @@ class Settings(BaseSettings):
         60, validation_alias="NL_SEARCH_MAX_CALLS_PER_HOUR"
     )
     nl_search_model: str = Field(
-        "openrouter/google/gemini-2.0-flash-001",
+        "openrouter/openrouter/auto",
         validation_alias="NL_SEARCH_MODEL",
     )
     tlh_min_loss_usd: float = Field(250.0, validation_alias="TLH_MIN_LOSS_USD")

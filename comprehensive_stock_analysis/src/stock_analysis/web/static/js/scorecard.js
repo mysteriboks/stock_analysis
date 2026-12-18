@@ -1,6 +1,6 @@
 // Scorecard: recommendations graded against realized & SPY-excess forward returns.
 import { $, el, fetchJSON, fmtNum, theme } from "./util.js";
-import { exportTableCsv, toast } from "./ui.js";
+import { exportTableCsv } from "./ui.js";
 
 let calChart = null;
 let selectedHorizon = 90;
@@ -48,18 +48,18 @@ function renderScorecardView(data) {
   body.innerHTML = "";
 
   sum.append(
-    el("div", { class: "stat" },
-      el("div", { class: "label" }, "Graded calls"),
-      el("div", { class: "value" }, `${s.graded}/${s.total}`)),
-    el("div", { class: "stat" },
-      el("div", { class: "label" }, "Directionally correct"),
-      el("div", { class: "value" }, String(s.correct))),
-    el("div", { class: "stat" },
-      el("div", { class: "label" }, "90D Accuracy"),
-      el("div", { class: "value" }, s.accuracy_pct == null ? "—" : `${s.accuracy_pct}%`)),
-    el("div", { class: "stat" },
-      el("div", { class: "label" }, "Avg 90D Excess vs SPY"),
-      el("div", { class: `value ${(s.avg_excess_90d_pct || 0) >= 0 ? "pos" : "neg"}` }, fmtRet(s.avg_excess_90d_pct))),
+    el("div", { class: "tile" },
+      el("div", { class: "k" }, "Graded calls"),
+      el("div", { class: "v" }, `${s.graded}/${s.total}`)),
+    el("div", { class: "tile" },
+      el("div", { class: "k" }, "Directionally correct"),
+      el("div", { class: "v" }, String(s.correct))),
+    el("div", { class: "tile" },
+      el("div", { class: "k" }, "90D Accuracy"),
+      el("div", { class: "v" }, s.accuracy_pct == null ? "—" : `${s.accuracy_pct}%`)),
+    el("div", { class: "tile" },
+      el("div", { class: "k" }, "Avg 90D Excess vs SPY"),
+      el("div", { class: `v ${(s.avg_excess_90d_pct || 0) >= 0 ? "pos" : "neg"}` }, fmtRet(s.avg_excess_90d_pct))),
   );
 
   // Attribution grid: Confidence Calibration + Rating Breakdown
@@ -146,7 +146,6 @@ function renderScorecardView(data) {
           it.grade || "pending",
         ])
       );
-      toast("Exported scorecard_attribution.csv", { type: "success" });
     },
   }, "Export CSV");
 

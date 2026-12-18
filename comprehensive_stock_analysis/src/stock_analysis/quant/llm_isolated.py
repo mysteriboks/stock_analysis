@@ -67,12 +67,17 @@ isolated_limiter = HourlyCallLimiter()
 
 def resolve_isolated_model(preferred_model: Optional[str] = None) -> str:
     """Pick preferred model -> NL_SEARCH_MODEL (OpenRouter) -> global LLM."""
+    chosen: Optional[str] = None
     if preferred_model and preferred_model.strip():
-        return preferred_model.strip()
-    if os.environ.get("OPENROUTER_API_KEY") and settings.nl_search_model:
-        return settings.nl_search_model
+        chosen = preferred_model.strip()
+    elif os.environ.get("OPENROUTER_API_KEY") and settings.nl_search_model:
+        chosen = settings.nl_search_model.strip()
+    if chosen:
+        return "openrouter/openrouter/auto" if chosen == "openrouter/auto" else chosen
     provider = (settings.llm_provider or "openai").strip().lower()
     model = (settings.llm_model or "gpt-4o-mini").strip()
+    if provider == "openrouter" and model == "openrouter/auto":
+        return "openrouter/openrouter/auto"
     if "/" in model and model.startswith(f"{provider}/"):
         return model
     if provider == "openai" and "/" not in model:
